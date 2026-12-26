@@ -126,6 +126,10 @@ export type Wuge = {
   sancaiGood: boolean;
 };
 
+import type { ClassicCitation } from "./classics.ts";
+
+export type { ClassicCitation };
+
 /** 起名衡分的可解释分项，总分固定为 100 分。 */
 export type ScoreBreakdown = {
   bazi: number;
@@ -153,6 +157,8 @@ export type NameIdea = {
   fills: El[];
   wuge: Wuge | null;
   kind: "baby" | "company";
+  citations?: ClassicCitation[];
+  warnings?: string[];
 };
 
 export type SurnameInfo = {

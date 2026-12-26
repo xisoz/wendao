@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { requestAiExplanation } from "@/lib/ai/client";
-import type { AiExplainRequest, AiExplainResponse } from "@/lib/ai/contracts";
+import type { AiExplainRequest, AiExplainResponse } from "@/lib/ai/types";
 
 const LOADING_STEPS = ["核对分项差异", "整理字义与音律", "形成候选建议"];
 
@@ -55,93 +55,97 @@ export function AiInsightPanel({ request }: { request: AiExplainRequest }) {
           本地规则已经完成八字、五行、音律和字义衡分。这里一次比较前三名，只负责把差异、短板和适用场景说明白。
         </p>
 
-        {!result ? (
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => void run()}
-            className="mt-5 min-h-12 w-full rounded-md bg-paper-3 px-4 font-medium text-ink transition-opacity disabled:cursor-wait disabled:opacity-80"
-          >
-            {loading ? (
-              <span className="flex items-center justify-center gap-3" aria-live="polite">
-                <span className="inline-flex gap-1" aria-hidden="true">
-                  <span className="size-1.5 animate-pulse rounded-full bg-cinnabar" />
-                  <span className="size-1.5 animate-pulse rounded-full bg-cinnabar [animation-delay:150ms]" />
-                  <span className="size-1.5 animate-pulse rounded-full bg-cinnabar [animation-delay:300ms]" />
-                </span>
-                {LOADING_STEPS[stage]}…
-              </span>
-            ) : (
-              "开始深度解读"
-            )}
-          </button>
-        ) : (
-          <div className="rise mt-5 space-y-5" aria-live="polite">
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="rounded-full bg-paper-3 px-2.5 py-1 font-medium text-ink">
-                {result.meta.source === "local"
-                  ? "本地规则"
-                  : result.meta.cached
-                    ? "AI解读 · 已缓存"
-                    : "AI解读"}
-              </span>
-              <span className="text-paper-2">评分来自固定规则，解读仅整理依据</span>
-            </div>
-
-            <p className="text-sm leading-7 text-paper-3">{result.overview}</p>
-
-            <div className="rounded-lg border border-paper-3/20 bg-paper-3/8 p-4">
-              <div className="text-[11px] tracking-[0.16em] text-paper-2">本批建议</div>
-              <div className="mt-2 flex items-baseline gap-3">
-                <strong className="font-serif text-3xl font-normal text-white">
-                  {result.recommendation.name}
-                </strong>
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-paper-2">
-                {result.recommendation.reason}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {result.items.map((item, index) => (
-                <article
-                  key={item.name}
-                  className="border-t border-paper-3/15 pt-4 first:border-t-0 first:pt-0"
-                >
-                  <div className="flex items-baseline gap-3">
-                    <span className="text-xs tabular-nums text-paper-2">0{index + 1}</span>
-                    <h3 className="font-serif text-xl text-white">{item.name}</h3>
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-paper-3">{item.verdict}</p>
-                  <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-paper-2">
-                    {item.strengths.map((line) => (
-                      <li key={line}>优势 · {line}</li>
-                    ))}
-                    {item.cautions.map((line) => (
-                      <li key={line}>留意 · {line}</li>
-                    ))}
-                  </ul>
-                  <p className="mt-2 text-xs leading-relaxed text-paper-2">适合：{item.bestFor}</p>
-                </article>
-              ))}
-            </div>
-
-            {result.meta.notice ? (
-              <p className="rounded-md border border-paper-3/15 bg-paper-3/5 px-3 py-2 text-xs leading-relaxed text-paper-2">
-                {result.meta.notice}
-              </p>
-            ) : null}
-            <p className="text-[11px] leading-relaxed text-paper-2/80">{result.disclaimer}</p>
+        <div aria-live="polite">
+          {!result ? (
             <button
               type="button"
               disabled={loading}
               onClick={() => void run()}
-              className="min-h-11 w-full rounded-md border border-paper-3/25 text-sm text-paper-3 disabled:opacity-60"
+              className="mt-5 min-h-12 w-full rounded-md bg-paper-3 px-4 font-medium text-ink transition-opacity disabled:cursor-wait disabled:opacity-80"
             >
-              {loading ? "正在重新整理…" : "重新解读"}
+              {loading ? (
+                <span className="flex items-center justify-center gap-3">
+                  <span className="inline-flex gap-1" aria-hidden="true">
+                    <span className="size-1.5 animate-pulse rounded-full bg-cinnabar motion-reduce:animate-none" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-cinnabar [animation-delay:150ms] motion-reduce:animate-none" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-cinnabar [animation-delay:300ms] motion-reduce:animate-none" />
+                  </span>
+                  {LOADING_STEPS[stage]}…
+                </span>
+              ) : (
+                "开始深度解读"
+              )}
             </button>
-          </div>
-        )}
+          ) : (
+            <div className="rise mt-5 space-y-5">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="rounded-full bg-paper-3 px-2.5 py-1 font-medium text-ink">
+                  {result.meta.source === "local"
+                    ? "本地规则"
+                    : result.meta.cached
+                      ? "AI解读 · 已缓存"
+                      : "AI解读"}
+                </span>
+                <span className="text-paper-2">评分来自固定规则，解读仅整理依据</span>
+              </div>
+
+              <p className="text-sm leading-7 text-paper-3">{result.overview}</p>
+
+              <div className="rounded-lg border border-paper-3/20 bg-paper-3/8 p-4">
+                <div className="text-[11px] tracking-[0.16em] text-paper-2">本批建议</div>
+                <div className="mt-2 flex items-baseline gap-3">
+                  <strong className="font-serif text-3xl font-normal text-white">
+                    {result.recommendation.name}
+                  </strong>
+                </div>
+                <p className="mt-2 text-sm leading-relaxed text-paper-2">
+                  {result.recommendation.reason}
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {result.items.map((item, index) => (
+                  <article
+                    key={item.name}
+                    className="border-t border-paper-3/15 pt-4 first:border-t-0 first:pt-0"
+                  >
+                    <div className="flex items-baseline gap-3">
+                      <span className="text-xs tabular-nums text-paper-2">0{index + 1}</span>
+                      <h3 className="font-serif text-xl text-white">{item.name}</h3>
+                    </div>
+                    <p className="mt-2 text-sm leading-relaxed text-paper-3">{item.verdict}</p>
+                    <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-paper-2">
+                      {item.strengths.map((line, i) => (
+                        <li key={`s-${i}-${line}`}>优势 · {line}</li>
+                      ))}
+                      {item.cautions.map((line, i) => (
+                        <li key={`c-${i}-${line}`}>留意 · {line}</li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-xs leading-relaxed text-paper-2">适合：{item.bestFor}</p>
+                  </article>
+                ))}
+              </div>
+
+              {result.meta.notice ? (
+                <p className="rounded-md border border-paper-3/15 bg-paper-3/5 px-3 py-2 text-xs leading-relaxed text-paper-2">
+                  {result.meta.notice}
+                </p>
+              ) : null}
+              <p className="text-[11px] leading-relaxed text-paper-2/80">{result.disclaimer}</p>
+              {result.meta.source === "local" ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void run()}
+                  className="min-h-11 w-full rounded-md border border-paper-3/25 text-sm text-paper-3 disabled:opacity-60"
+                >
+                  {loading ? "正在重试智能解读…" : "重试智能解读"}
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

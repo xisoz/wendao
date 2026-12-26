@@ -66,6 +66,9 @@ export const Route = createFileRoute("/api/ai/explain")({
       POST: async ({ request }) => {
         const startedAt = Date.now();
         const requestId = crypto.randomUUID();
+        if (request.headers.get("sec-fetch-site") === "cross-site") {
+          return jsonError("仅接受本站请求。", 403);
+        }
         const origin = request.headers.get("origin");
         if (origin && origin !== new URL(request.url).origin) {
           return jsonError("仅接受本站请求。", 403);

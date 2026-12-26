@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AiInsightPanel } from "@/components/naming/ai-insight";
-import type { AiExplainRequest } from "@/lib/ai/contracts";
+import { PosterModal } from "@/components/naming/poster-modal";
+import type { AiExplainRequest } from "@/lib/ai/types";
 import {
   addElements,
   buildChart,
@@ -11,17 +12,27 @@ import {
   validDate,
 } from "@/lib/naming/bazi";
 import { INDUSTRIES, STYLES, type StyleId } from "@/lib/naming/catalog";
-import { generateBaby, generateCompany, type NameResult } from "@/lib/naming/generate";
+import { evaluateNames, generateBaby, generateCompany, type NameResult } from "@/lib/naming/generate";
 import { lookupName, searchGlyphs } from "@/lib/naming/lexicon";
 import { toneMark } from "@/lib/naming/pinyin";
+import { canSpeak, speakName, stopSpeech } from "@/lib/naming/speech";
 import { loadSaved, writeSaved, type SavedName } from "@/lib/naming/storage";
 import { parseSurname } from "@/lib/naming/surnames";
 import type { Chart, El, Gender, NameIdea, Wuge } from "@/lib/naming/types";
+import { COMMERCIAL } from "@/lib/site/commercial";
 import { cn } from "@/lib/utils";
 import { SiteNav } from "@/components/site/chrome";
 
-type Tab = "name" | "chart" | "lex" | "saved";
+export type Tab = "name" | "eval" | "chart" | "lex" | "saved";
 type Mode = "baby" | "company";
+
+const TABS: readonly (readonly [Tab, string])[] = [
+  ["name", "取名"],
+  ["eval", "测名"],
+  ["chart", "八字"],
+  ["lex", "字库"],
+  ["saved", "名册"],
+];
 
 const ELS: El[] = ["木", "火", "土", "金", "水"];
 const EL_TEXT: Record<El, string> = {
@@ -32,17 +43,31 @@ const EL_TEXT: Record<El, string> = {
   水: "text-water",
 };
 
-const YEARS: number[] = [];
-const MAX_YEAR = new Date().getFullYear() + 1;
-for (let y = MAX_YEAR; y >= 1940; y--) YEARS.push(y);
-
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({
+  label,
+  help,
+  error,
+  children,
+}: {
+  label: string;
+  help?: string;
+  error?: string;
+  children: (id: string) => ReactNode;
+}) {
+  const id = useId();
   return (
-    <label className="block">
-      <span className="mb-2 block text-sm font-medium text-ink-soft">{label}</span>
-      {children}
-    </label>
+    <div>
+      <label htmlFor={id} className="mb-2 block text-sm font-medium text-ink-soft">
+        {label}
+      </label>
+      {children(id)}
+      {error ? (
+        <p className="mt-1.5 text-xs text-cinnabar" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {help ? <p className="mt-2 text-xs leading-relaxed text-muted">{help}</p> : null}
+    </div>
   );
 }
 
@@ -78,20 +103,23 @@ function parseLongitude(value: string): number | null {
 
 function Chip({
   on,
+  disabled = false,
   children,
   onClick,
 }: {
   on: boolean;
+  disabled?: boolean;
   children: ReactNode;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        "min-h-11 rounded-full border px-3 text-sm transition-opacity duration-150",
+        "min-h-11 rounded-full border px-3 text-sm transition-opacity duration-150 disabled:cursor-not-allowed disabled:opacity-45",
         on ? "border-ink bg-ink text-paper-3" : "border-line bg-paper-3 text-ink",
       )}
     >
@@ -116,7 +144,7 @@ function Pillars({ chart }: { chart: Chart }) {
               <div className="mt-1 text-xs">
                 <ElText el={p.ganEl} /> · {p.shiGan}
               </div>
-              <div className="mt-1 text-[11px] text-muted">
+              <div className="mt-1 text-[10px] text-muted sm:text-[11px]">
                 旬 {p.xun} · 空 {p.xunKong}
               </div>
               <div className="mt-3 font-serif text-2xl leading-none">{p.zhi}</div>
@@ -124,8 +152,8 @@ function Pillars({ chart }: { chart: Chart }) {
                 <ElText el={p.zhiEl} />
               </div>
               <div className="mt-2 text-xs leading-snug text-muted">{p.hide.join(" ")}</div>
-              <div className="mt-1 text-[11px] leading-snug text-muted">{p.shiZhi.join(" · ")}</div>
-              <div className="mt-1 text-[11px] text-muted">长生：{p.dishi}</div>
+              <div className="mt-1 text-[10px] leading-snug text-muted sm:text-[11px]">{p.shiZhi.join(" · ")}</div>
+              <div className="mt-1 text-[10px] text-muted sm:text-[11px]">长生：{p.dishi}</div>
               <div className="mt-2 text-xs text-ink-soft">{p.nayin}</div>
             </>
           ) : (
@@ -276,8 +304,8 @@ function ChartBasis({ chart }: { chart: Chart }) {
     <details className="rounded-lg border border-line bg-paper px-4 py-3 text-sm">
       <summary className="cursor-pointer font-medium text-ink">排盘依据与说明</summary>
       <ul className="mt-3 space-y-2 leading-relaxed text-ink-soft">
-        {chart.basis.map((line) => (
-          <li key={line}>{line}</li>
+        {chart.basis.map((line, index) => (
+          <li key={`${index}-${line}`}>{line}</li>
         ))}
       </ul>
     </details>
@@ -304,23 +332,129 @@ function WugeTable({ wuge }: { wuge: Wuge }) {
   );
 }
 
+function HighlightedQuote({ quote, matched }: { quote: string; matched: string[] }) {
+  const hitSet = new Set(matched);
+  return (
+    <>
+      {[...quote].map((ch, i) =>
+        hitSet.has(ch) ? (
+          <strong key={i} className="font-semibold text-cinnabar">
+            {ch}
+          </strong>
+        ) : (
+          <span key={i}>{ch}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+function ServiceCard({
+  onSwitchEval,
+  showEvalLink,
+}: {
+  onSwitchEval: () => void;
+  showEvalLink: boolean;
+}) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  const copy = async (key: string, val: string) => {
+    try {
+      await navigator.clipboard?.writeText(val);
+      setCopiedKey(key);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => setCopiedKey(null), 1500);
+    } catch {
+      // ignore
+    }
+  };
+  const hasContact = Boolean(COMMERCIAL.wechat || COMMERCIAL.xiaohongshu);
+
+  return (
+    <aside className="rounded-xl border border-line bg-paper-2/60 p-5">
+      {hasContact ? (
+        <>
+          <h3 className="font-serif text-lg">{COMMERCIAL.serviceTitle}</h3>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">{COMMERCIAL.serviceDesc}</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {COMMERCIAL.wechat ? (
+              <button
+                type="button"
+                className="min-h-11 rounded-sm border border-line bg-paper-3 px-4 text-sm text-ink"
+                aria-live="polite"
+                onClick={() => void copy("wx", COMMERCIAL.wechat)}
+              >
+                {copiedKey === "wx" ? "微信号已复制" : `复制微信：${COMMERCIAL.wechat}`}
+              </button>
+            ) : null}
+            {COMMERCIAL.xiaohongshu ? (
+              <button
+                type="button"
+                className="min-h-11 rounded-sm border border-line bg-paper-3 px-4 text-sm text-ink"
+                aria-live="polite"
+                onClick={() => void copy("xhs", COMMERCIAL.xiaohongshu)}
+              >
+                {copiedKey === "xhs" ? "小红书号已复制" : `复制小红书：${COMMERCIAL.xiaohongshu}`}
+              </button>
+            ) : null}
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-serif text-lg">想和家人或合伙人一起商量？</h3>
+            <p className="mt-1 text-sm leading-relaxed text-ink-soft">
+              展开任意候选名即可一键生成宣纸名帖保存发群；心里已有备选名也可以并排评测对比。
+            </p>
+          </div>
+          {showEvalLink ? (
+            <button
+              type="button"
+              className="min-h-11 shrink-0 rounded-sm border border-ink bg-paper-3 px-4 text-sm text-ink"
+              onClick={onSwitchEval}
+            >
+              去测名 PK 台 →
+            </button>
+          ) : null}
+        </div>
+      )}
+    </aside>
+  );
+}
+
 function NameCard({
   idea,
   open,
   saved,
   onOpen,
-  onSave,
+  onToggleSave,
+  onPoster,
+  badge,
 }: {
   idea: NameIdea;
   open: boolean;
   saved: boolean;
   onOpen: () => void;
-  onSave: () => void;
+  onToggleSave: () => void;
+  onPoster: () => void;
+  badge?: string;
 }) {
   const [copied, setCopied] = useState(false);
+  const [speaking, setSpeaking] = useState<"call" | "intro" | null>(null);
+  const [speechAvailable, setSpeechAvailable] = useState(false);
   const copyTimer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+  useEffect(() => {
+    setSpeechAvailable(canSpeak());
+    return () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      stopSpeech();
+    };
   }, []);
   const handleCopy = async () => {
     try {
@@ -332,6 +466,16 @@ function NameCard({
       // 剪贴板权限不可用时静默忽略
     }
   };
+  const handleSpeak = (scenario: "call" | "intro") => {
+    if (speaking === scenario) {
+      stopSpeech();
+      setSpeaking(null);
+      return;
+    }
+    setSpeaking(scenario);
+    const ok = speakName(idea.full, scenario, idea.kind, () => setSpeaking(null));
+    if (!ok) setSpeaking(null);
+  };
   const scoreItems = [
     [idea.kind === "baby" ? "命局" : "行业", idea.scoreBreakdown.bazi, 30],
     ["音律", idea.scoreBreakdown.tone, 18],
@@ -340,12 +484,20 @@ function NameCard({
     ["数理", idea.scoreBreakdown.numerology, 12],
     ["易用", idea.scoreBreakdown.usability, 10],
   ] as const;
+  const firstCite = idea.citations?.[0];
   return (
     <article className="rounded-xl border border-line bg-paper-3 p-5">
       <button type="button" aria-expanded={open} onClick={onOpen} className="w-full text-left">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h3 className="font-serif text-3xl tracking-wide">{idea.full}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-serif text-3xl tracking-wide">{idea.full}</h3>
+              {badge ? (
+                <span className="rounded-full bg-cinnabar/10 px-2.5 py-0.5 text-xs font-medium text-cinnabar">
+                  {badge}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-sm text-muted">{idea.pinyin}</p>
           </div>
           <div className="text-right">
@@ -357,12 +509,17 @@ function NameCard({
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2 text-sm">
-          {idea.chars.map((c) => (
-            <span key={c.c} className="text-ink-soft">
+          {idea.chars.map((c, i) => (
+            <span key={`${c.c}-${i}`} className="text-ink-soft">
               {c.c} <ElText el={c.el} />
             </span>
           ))}
           <span className="text-muted">{idea.pattern}</span>
+          {firstCite ? (
+            <span className="rounded-full border border-cinnabar/30 bg-paper px-2 py-0.5 text-[11px] text-cinnabar">
+              典籍 · 《{firstCite.source}》
+            </span>
+          ) : null}
         </div>
         <div className="mt-4 grid grid-cols-3 gap-1.5 border-t border-line pt-3">
           {scoreItems.map(([label, value, max]) => (
@@ -386,16 +543,46 @@ function NameCard({
         <p className="mt-3 text-sm leading-relaxed text-ink">{idea.meaning}</p>
         <p className="mt-2 text-xs text-ink-soft">
           {idea.fills.length ? `补${idea.fills.join("、")}` : "五行作参照"}
-          <span className="text-muted"> · {open ? "收起完整依据" : "展开完整依据"}</span>
+          <span className="text-muted"> · {open ? "收起完整依据" : "展开典籍出处与操作"}</span>
         </p>
       </button>
       {open ? (
-        <div className="rise mt-4 space-y-3 border-t border-line pt-4 text-sm">
+        <div className="rise mt-4 space-y-4 border-t border-line pt-4 text-sm">
+          {idea.citations && idea.citations.length > 0 ? (
+            <div className="rounded-lg border border-line bg-paper p-4">
+              <div className="text-xs font-medium tracking-wide text-cinnabar">典籍出处（真实文献检索）</div>
+              <div className="mt-2 space-y-3">
+                {idea.citations.map((cite) => (
+                  <div key={`${cite.source}-${cite.chapter}`} className="border-l-2 border-cinnabar/60 pl-3">
+                    <p className="font-serif text-base leading-relaxed text-ink">
+                      “<HighlightedQuote quote={cite.quote} matched={cite.matchedChars} />”
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      ——《{cite.source} · {cite.chapter}》
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-ink-soft">{cite.meaning}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {idea.warnings && idea.warnings.length > 0 ? (
+            <div className="rounded-lg border border-cinnabar/30 bg-cinnabar/5 p-3">
+              <div className="text-xs font-medium text-cinnabar">留意与避坑</div>
+              <ul className="mt-1.5 space-y-1 text-xs leading-relaxed text-ink-soft">
+                {idea.warnings.map((w, i) => (
+                  <li key={`${i}-${w}`}>· {w}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <div>
             <div className="text-xs tracking-wide text-muted">判断依据</div>
             <ul className="mt-1 space-y-1.5 leading-relaxed text-ink-soft">
-              {idea.basis.map((line) => (
-                <li key={line}>{line}</li>
+              {idea.basis.map((line, index) => (
+                <li key={`${index}-${line}`}>{line}</li>
               ))}
             </ul>
           </div>
@@ -404,35 +591,52 @@ function NameCard({
             {idea.note}
           </p>
           <ul className="space-y-2">
-            {idea.chars.map((c) => (
-              <li key={c.c}>
+            {idea.chars.map((c, i) => (
+              <li key={`${c.c}-${i}`}>
                 <span className="font-serif text-lg">{c.c}</span>
-                <span className="ml-2 text-muted">{toneMark(c.py, c.tone)}</span>
+                <span className="ml-2 text-muted">{c.py ? toneMark(c.py, c.tone) : c.c}</span>
                 <span className="ml-2">
                   <ElText el={c.el} />
                 </span>
                 <span className="ml-2 text-muted">
-                  {c.rad}部 · 康熙 {c.st} 画{c.trad !== c.c ? ` · 繁体 ${c.trad}` : ""}
+                  {c.rad}部{c.st > 0 ? ` · 康熙 ${c.st} 画` : ""}{c.trad !== c.c ? ` · 繁体 ${c.trad}` : ""}
                 </span>
                 <span className="mt-0.5 block text-ink-soft">{c.gloss}</span>
               </li>
             ))}
           </ul>
           {idea.wuge ? <WugeTable wuge={idea.wuge} /> : null}
-          <div className="flex gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <button
               type="button"
-              className="min-h-11 flex-1 rounded-sm border border-line bg-paper text-ink"
-              onClick={onSave}
+              className="min-h-11 rounded-sm border border-line bg-paper px-2 text-ink"
+              onClick={onToggleSave}
             >
-              {saved ? "已在名册" : "收下"}
+              {saved ? "移出名册" : "收下"}
             </button>
             <button
               type="button"
-              className="min-h-11 flex-1 rounded-sm border border-line bg-paper text-ink"
+              className="min-h-11 rounded-sm border border-line bg-paper px-2 text-ink"
+              aria-live="polite"
               onClick={() => void handleCopy()}
             >
               {copied ? "已复制" : "复制"}
+            </button>
+            {speechAvailable ? (
+              <button
+                type="button"
+                className="min-h-11 rounded-sm border border-line bg-paper px-2 text-ink"
+                onClick={() => handleSpeak(speaking === "call" ? "intro" : "call")}
+              >
+                {speaking === "call" ? "读介绍" : speaking === "intro" ? "停止" : "听读"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="min-h-11 rounded-sm bg-cinnabar px-2 font-medium text-cinnabar-ink"
+              onClick={onPoster}
+            >
+              生成名帖
             </button>
           </div>
         </div>
@@ -442,6 +646,7 @@ function NameCard({
 }
 
 function BirthFields({
+  years,
   year,
   month,
   day,
@@ -457,6 +662,7 @@ function BirthFields({
   setGender,
   setLongitude,
 }: {
+  years: number[];
   year: string;
   month: string;
   day: string;
@@ -481,63 +687,70 @@ function BirthFields({
     const limit = new Date(Date.UTC(Number(nextYear), Number(nextMonth), 0)).getUTCDate();
     if (Number(day) > limit) setDay(String(limit));
   };
+  const longitudeInvalid = longitude.trim() !== "" && parseLongitude(longitude) === null;
   return (
     <div className="space-y-4">
-      <div className="flex gap-2">
-        <Chip on={gender === "m"} onClick={() => setGender("m")}>
-          男
-        </Chip>
-        <Chip on={gender === "f"} onClick={() => setGender("f")}>
-          女
-        </Chip>
-      </div>
-      <div className="grid grid-cols-3 gap-2">
-        <select
-          className={control}
-          value={year}
-          onChange={(e) => {
-            setYear(e.target.value);
-            clampDay(e.target.value, month);
-          }}
-          aria-label="年"
-        >
-          <option value="">年</option>
-          {YEARS.map((y) => (
-            <option key={y} value={y}>
-              {y}
-            </option>
-          ))}
-        </select>
-        <select
-          className={control}
-          value={month}
-          onChange={(e) => {
-            setMonth(e.target.value);
-            clampDay(year, e.target.value);
-          }}
-          aria-label="月"
-        >
-          <option value="">月</option>
-          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-            <option key={m} value={m}>
-              {m} 月
-            </option>
-          ))}
-        </select>
-        <select
-          className={control}
-          value={day}
-          onChange={(e) => setDay(e.target.value)}
-          aria-label="日"
-        >
-          <option value="">日</option>
-          {Array.from({ length: maxDays }, (_, i) => i + 1).map((d) => (
-            <option key={d} value={d}>
-              {d} 日
-            </option>
-          ))}
-        </select>
-      </div>
+      <fieldset>
+        <legend className="mb-2 text-sm font-medium text-ink-soft">性别</legend>
+        <div className="flex gap-2">
+          <Chip on={gender === "m"} onClick={() => setGender("m")}>
+            男
+          </Chip>
+          <Chip on={gender === "f"} onClick={() => setGender("f")}>
+            女
+          </Chip>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend className="mb-2 text-sm font-medium text-ink-soft">公历出生日期</legend>
+        <div className="grid grid-cols-3 gap-2">
+          <select
+            className={control}
+            value={year}
+            onChange={(e) => {
+              setYear(e.target.value);
+              clampDay(e.target.value, month);
+            }}
+            aria-label="年"
+          >
+            <option value="">年</option>
+            {years.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          <select
+            className={control}
+            value={month}
+            onChange={(e) => {
+              setMonth(e.target.value);
+              clampDay(year, e.target.value);
+            }}
+            aria-label="月"
+          >
+            <option value="">月</option>
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+              <option key={m} value={m}>
+                {m} 月
+              </option>
+            ))}
+          </select>
+          <select
+            className={control}
+            value={day}
+            onChange={(e) => setDay(e.target.value)}
+            aria-label="日"
+          >
+            <option value="">日</option>
+            {Array.from({ length: maxDays }, (_, i) => i + 1).map((d) => (
+              <option key={d} value={d}>
+                {d} 日
+              </option>
+            ))}
+          </select>
+        </div>
+      </fieldset>
       <div>
         <div className="mb-2 text-sm font-medium text-ink-soft">时辰</div>
         <div className="grid grid-cols-4 gap-2">
@@ -581,38 +794,45 @@ function BirthFields({
           点选“晚子”，日期仍填当天。排盘以节气换年月，不以正月初一。
         </p>
       </div>
-      <Field label="精确出生时刻，可空">
-        <input
-          className={control}
-          type="time"
-          step="60"
-          value={clock}
-          aria-label="精确出生时刻"
-          onChange={(e) => {
-            setClock(e.target.value);
-            const exact = parseClock(e.target.value);
-            if (exact) setHour(hourIdOf(exact.hour));
-          }}
-        />
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          填了时刻（时:分）就按它排盘，优先于上面的时辰，立春等节气交接精确到分钟；不填则取所选时辰的中点。
-        </p>
+      <Field
+        label="精确出生时刻，可空"
+        help="填了时刻（时:分）就按它排盘，优先于上面的时辰，立春等节气交接精确到分钟；不填则取所选时辰的中点。"
+      >
+        {(id) => (
+          <input
+            id={id}
+            className={control}
+            type="time"
+            step="60"
+            value={clock}
+            onChange={(e) => {
+              setClock(e.target.value);
+              const exact = parseClock(e.target.value);
+              if (exact) setHour(hourIdOf(exact.hour));
+            }}
+          />
+        )}
       </Field>
-      <Field label="出生地经度，可空">
-        <input
-          className={control}
-          type="number"
-          inputMode="decimal"
-          min="-180"
-          max="180"
-          step="0.01"
-          value={longitude}
-          placeholder="例如 121.5"
-          onChange={(e) => setLongitude(e.target.value)}
-        />
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          用于校正真太阳时。东经填正数，西经填负数；不填则按标准时间排盘。
-        </p>
+      <Field
+        label="出生地经度，可空"
+        help="用于校正真太阳时。东经填正数，西经填负数；不填则按标准时间排盘。"
+        error={longitudeInvalid ? "经度请填写 -180 到 180 之间的数字" : undefined}
+      >
+        {(id) => (
+          <input
+            id={id}
+            className={control}
+            type="number"
+            inputMode="decimal"
+            min="-180"
+            max="180"
+            step="0.01"
+            value={longitude}
+            placeholder="例如 121.5"
+            aria-invalid={longitudeInvalid || undefined}
+            onChange={(e) => setLongitude(e.target.value)}
+          />
+        )}
       </Field>
     </div>
   );
@@ -624,7 +844,7 @@ function ElPicker({ value, onChange }: { value: El[] | null; onChange: (v: El[] 
     <div>
       <div className="mb-2 flex items-center justify-between">
         <span className="text-sm font-medium text-ink-soft">指定五行</span>
-        <button type="button" className="text-sm text-cinnabar" onClick={() => onChange(null)}>
+        <button type="button" className="inline-flex min-h-11 items-center px-2 text-sm text-cinnabar" onClick={() => onChange(null)}>
           按喜用
         </button>
       </div>
@@ -706,12 +926,37 @@ function ChartRead({ chart }: { chart: Chart }) {
   );
 }
 
-export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
-  const [tab, setTab] = useState<Tab>(initialTab ?? "name");
-  // 站点导航「八字」→ /name?tab=chart；在本页内切换导航时同步分栏
+export function Studio({
+  initialTab = "name",
+  onTabChange,
+}: {
+  initialTab?: Tab;
+  onTabChange?: (tab: Tab) => void;
+} = {}) {
+  const [tab, setTabState] = useState<Tab>(initialTab);
+  // 站点导航「八字」→ /name?tab=chart；URL 与分栏双向同步
   useEffect(() => {
-    setTab(initialTab ?? "name");
+    setTabState(initialTab);
   }, [initialTab]);
+  const selectTab = (next: Tab) => {
+    setTabState(next);
+    onTabChange?.(next);
+  };
+  const years = useMemo(() => {
+    const maxYear = new Date().getUTCFullYear() + 1;
+    const arr: number[] = [];
+    for (let y = maxYear; y >= 1940; y--) arr.push(y);
+    return arr;
+  }, []);
+  const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+  const [savedCopiedId, setSavedCopiedId] = useState<string | null>(null);
+  const savedCopyTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (savedCopyTimer.current !== null) window.clearTimeout(savedCopyTimer.current);
+    },
+    [],
+  );
   const [mode, setMode] = useState<Mode>("baby");
   const [surname, setSurname] = useState("");
   const [gender, setGender] = useState<Gender>("f");
@@ -745,11 +990,22 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
   const [brandPref, setBrandPref] = useState<El[] | null>(null);
   const [brandOut, setBrandOut] = useState<NameResult | null>(null);
 
+  const [evalMode, setEvalMode] = useState<Mode>("baby");
+  const [evalInput, setEvalInput] = useState("");
+  const [evalSurname, setEvalSurname] = useState("");
+  const [evalStyle, setEvalStyle] = useState<StyleId>("不限");
+  const [evalIndustryId, setEvalIndustryId] = useState("tech");
+  const [evalUseBirth, setEvalUseBirth] = useState(false);
+  const [evalOut, setEvalOut] = useState<NameResult | null>(null);
+  const [evalOpenId, setEvalOpenId] = useState<string | null>(null);
+  const [posterIdea, setPosterIdea] = useState<NameIdea | null>(null);
+
   const [openId, setOpenId] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedName[]>([]);
   const [query, setQuery] = useState("");
   const [lexEl, setLexEl] = useState<El | "全部">("全部");
   const listRef = useRef<HTMLDivElement>(null);
+  const evalListRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSaved(loadSaved());
@@ -757,7 +1013,8 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
 
   useEffect(() => {
     if (!babyOut?.ideas.length && !brandOut?.ideas.length) return;
-    listRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    listRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
   }, [babyOut, brandOut]);
 
   const surnameInfo = useMemo(() => {
@@ -783,24 +1040,37 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
     return lackElements(addElements(liveChart.counts, surnameInfo.els));
   }, [liveChart, surnameInfo]);
 
-  function remember(idea: NameIdea) {
+  function toggleSaved(idea: NameIdea) {
     setSaved((prev) => {
-      if (prev.some((s) => s.full === idea.full && s.kind === idea.kind)) return prev;
-      const next: SavedName[] = [
-        {
-          id: `${idea.kind}-${idea.full}`,
-          full: idea.full,
-          pinyin: idea.pinyin,
-          score: idea.score,
-          kind: idea.kind,
-          note: idea.reasons[0] ?? "",
-          at: Date.now(),
-        },
-        ...prev,
-      ].slice(0, 40);
+      const exists = prev.some((s) => s.full === idea.full && s.kind === idea.kind);
+      const next: SavedName[] = exists
+        ? prev.filter((s) => !(s.full === idea.full && s.kind === idea.kind))
+        : [
+            {
+              id: `${idea.kind}-${idea.full}`,
+              full: idea.full,
+              pinyin: idea.pinyin,
+              score: idea.score,
+              kind: idea.kind,
+              note: idea.reasons[0] ?? "",
+              at: Date.now(),
+            },
+            ...prev,
+          ].slice(0, 40);
       writeSaved(next);
       return next;
     });
+  }
+
+  async function copySaved(id: string, text: string) {
+    try {
+      await navigator.clipboard?.writeText(text);
+      setSavedCopiedId(id);
+      if (savedCopyTimer.current !== null) window.clearTimeout(savedCopyTimer.current);
+      savedCopyTimer.current = window.setTimeout(() => setSavedCopiedId(null), 1500);
+    } catch {
+      // 剪贴板权限不可用时静默忽略
+    }
   }
 
   function forget(id: string) {
@@ -812,6 +1082,10 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
   }
 
   function runBaby(batch = 0) {
+    if (longitude.trim() !== "" && parseLongitude(longitude) === null) {
+      setBabyOut({ ideas: [], chart: null, error: "经度请填写 -180 到 180 之间的数字。", yong: [], page: 0, pages: 0 });
+      return;
+    }
     const out = generateBaby({
       surname,
       gender,
@@ -833,12 +1107,35 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
   }
 
   function runCompany(batch = 0) {
+    if (useFounder && !validDate(Number(fYear), Number(fMonth), Number(fDay))) {
+      setBrandOut({
+        ideas: [],
+        chart: null,
+        error: "已开启按创办人生辰，请补全出生年月日。",
+        yong: [],
+        page: 0,
+        pages: 0,
+      });
+      return;
+    }
+    if (useFounder && fLongitude.trim() !== "" && parseLongitude(fLongitude) === null) {
+      setBrandOut({
+        ideas: [],
+        chart: null,
+        error: "经度请填写 -180 到 180 之间的数字。",
+        yong: [],
+        page: 0,
+        pages: 0,
+      });
+      return;
+    }
     const founderReady = useFounder && validDate(Number(fYear), Number(fMonth), Number(fDay));
+    const currentIndustry = INDUSTRIES.find((i) => i.id === industryId);
     const out = generateCompany({
       industryId,
       style: brandStyle,
       avoid: brandAvoid,
-      withSuffix,
+      withSuffix: Boolean(currentIndustry?.suffix) && withSuffix,
       include,
       preferred: brandPref,
       batch,
@@ -866,27 +1163,94 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
     setDay("12");
     setHour("10");
     setClock("");
+    setLongitude("");
     setGivenLen(2);
     setStyle("清雅");
     setGeneration("");
+    setGenerationPos("front");
     setAvoid("");
     setPreferred(null);
   }
 
-  const ideas = mode === "baby" ? (babyOut?.ideas ?? []) : (brandOut?.ideas ?? []);
-  const activeOut = mode === "baby" ? babyOut : brandOut;
-  const aiRequest = useMemo<AiExplainRequest | null>(() => {
-    const output = mode === "baby" ? babyOut : brandOut;
+  useEffect(() => {
+    if (!evalOut?.ideas.length) return;
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    evalListRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [evalOut]);
+
+  function runEval() {
+    if (evalUseBirth) {
+      if (!validDate(Number(year), Number(month), Number(day))) {
+        setEvalOut({
+          ideas: [],
+          chart: null,
+          error: "已开启结合生辰评测，请先补全公历出生年月日。",
+          yong: [],
+          page: 0,
+          pages: 0,
+        });
+        return;
+      }
+      if (longitude.trim() !== "" && parseLongitude(longitude) === null) {
+        setEvalOut({
+          ideas: [],
+          chart: null,
+          error: "经度请填写 -180 到 180 之间的数字。",
+          yong: [],
+          page: 0,
+          pages: 0,
+        });
+        return;
+      }
+    }
+    const out = evaluateNames({
+      kind: evalMode,
+      rawNames: evalInput,
+      surname: evalMode === "baby" ? evalSurname : undefined,
+      style: evalStyle,
+      industryId: evalIndustryId,
+      birth: evalUseBirth
+        ? {
+            year: Number(year),
+            month: Number(month),
+            day: Number(day),
+            ...birthTime(hour, clock),
+            longitude: parseLongitude(longitude),
+            gender,
+          }
+        : null,
+    });
+    setEvalOut(out);
+    setEvalOpenId(out.ideas[0]?.id ?? null);
+  }
+
+  function fillEvalSample() {
+    if (evalMode === "baby") {
+      setEvalSurname("");
+      setEvalInput("林清和\n林知衡\n林书白");
+      setEvalStyle("清雅");
+    } else {
+      setEvalInput("见川\n长物集\n青禾");
+      setEvalStyle("大气");
+    }
+  }
+
+  function buildAiPayload(
+    output: NameResult | null,
+    targetKind: Mode,
+    targetStyle: StyleId,
+    targetIndustryId: string,
+  ): AiExplainRequest | null {
     if (!output?.ideas.length) return null;
     const chart = output.chart;
     return {
-      kind: mode,
+      kind: targetKind,
       context: {
-        style: mode === "baby" ? style : brandStyle,
-        ...(mode === "company"
+        style: targetStyle,
+        ...(targetKind === "company"
           ? {
               industry:
-                INDUSTRIES.find((industry) => industry.id === industryId)?.name ?? "未分类行业",
+                INDUSTRIES.find((industry) => industry.id === targetIndustryId)?.name ?? "未分类行业",
             }
           : {}),
         ...(output.diagnosis ? { diagnosis: output.diagnosis } : {}),
@@ -916,13 +1280,48 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
           element: char.el,
           gloss: char.gloss,
         })),
+        ...(idea.citations?.length
+          ? {
+              citations: idea.citations.slice(0, 2).map((c) => ({
+                source: c.source,
+                chapter: c.chapter,
+                quote: c.quote,
+              })),
+            }
+          : {}),
+        ...(idea.warnings?.length ? { warnings: idea.warnings.slice(0, 5) } : {}),
       })),
     };
-  }, [babyOut, brandOut, brandStyle, industryId, mode, style]);
+  }
+
+  const ideas = mode === "baby" ? (babyOut?.ideas ?? []) : (brandOut?.ideas ?? []);
+  const activeOut = mode === "baby" ? babyOut : brandOut;
+  const aiRequest = useMemo(
+    () => buildAiPayload(activeOut, mode, mode === "baby" ? style : brandStyle, industryId),
+    [activeOut, brandStyle, industryId, mode, style],
+  );
+  const evalAiRequest = useMemo(
+    () => buildAiPayload(evalOut, evalMode, evalStyle, evalIndustryId),
+    [evalIndustryId, evalMode, evalOut, evalStyle],
+  );
   const lex = useMemo(() => searchGlyphs(query, lexEl), [query, lexEl]);
+  const currentIndustry = useMemo(
+    () => INDUSTRIES.find((i) => i.id === industryId),
+    [industryId],
+  );
+  const headingTitle =
+    tab === "eval"
+      ? "自拟名评测与对比"
+      : tab === "chart"
+        ? "八字排盘"
+        : tab === "lex"
+          ? "字库查询"
+          : tab === "saved"
+            ? "本地名册"
+            : "取名工作台";
 
   return (
-    <main className="mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-4 sm:px-6">
+    <div className="mx-auto min-h-screen max-w-3xl px-4 pb-16 pt-4 sm:px-6">
       <header className="landing-header flex items-center justify-between gap-4">
         <Link to="/" className="landing-brand inline-flex items-center gap-3" aria-label="返回问道首页">
           <span className="landing-mark" aria-hidden="true">问</span>
@@ -930,32 +1329,43 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
         </Link>
         <SiteNav
           active={tab === "chart" ? "八字" : "取名"}
-          omit={["取名", "八字"]}
           className="hidden sm:flex"
         />
       </header>
       <SiteNav
         active={tab === "chart" ? "八字" : "取名"}
-        omit={["取名", "八字"]}
         className="mt-3 sm:hidden"
       />
-      <p className="mt-5 max-w-xl text-sm leading-relaxed text-ink-soft">
+      <main>
+      <h1 className="mt-5 font-serif text-2xl sm:text-3xl">{headingTitle}</h1>
+      <p className="mt-2 max-w-xl text-sm leading-relaxed text-ink-soft">
         先看四柱，再衡字。喜用、音律、字义与《康熙字典》笔画放在同一张纸上。这是传统取名的参照，不是命运的结论。
       </p>
 
-      <nav className="mt-5 grid grid-cols-4 gap-1 rounded-lg bg-paper-2 p-1" aria-label="分栏">
-        {(
-          [
-            ["name", "取名"],
-            ["chart", "八字"],
-            ["lex", "字库"],
-            ["saved", "名册"],
-          ] as const
-        ).map(([id, label]) => (
+      <div
+        role="tablist"
+        className="mt-5 grid grid-cols-5 gap-1 rounded-lg bg-paper-2 p-1"
+        aria-label="分栏"
+      >
+        {TABS.map(([id, label], index) => (
           <button
             key={id}
+            ref={(el) => {
+              tabRefs.current[id] = el;
+            }}
+            role="tab"
             type="button"
-            onClick={() => setTab(id)}
+            aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => selectTab(id)}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              e.preventDefault();
+              const dir = e.key === "ArrowRight" ? 1 : -1;
+              const nextId = TABS[(index + dir + TABS.length) % TABS.length][0];
+              selectTab(nextId);
+              tabRefs.current[nextId]?.focus();
+            }}
             className={cn(
               "min-h-11 rounded-md text-sm",
               tab === id ? "bg-paper-3 text-ink" : "text-ink-soft",
@@ -967,7 +1377,7 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
             ) : null}
           </button>
         ))}
-      </nav>
+      </div>
 
       {tab === "name" ? (
         <section className="mt-5 space-y-4">
@@ -984,17 +1394,27 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
           </div>
 
           {mode === "baby" ? (
-            <div className="space-y-5 rounded-xl border border-line bg-paper-3 p-5">
+            <form
+              className="space-y-5 rounded-xl border border-line bg-paper-3 p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runBaby();
+              }}
+            >
               <Field label="姓">
-                <input
-                  className={control}
-                  value={surname}
-                  maxLength={2}
-                  placeholder="林，或欧阳"
-                  onChange={(e) => setSurname(e.target.value)}
-                />
+                {(id) => (
+                  <input
+                    id={id}
+                    className={control}
+                    value={surname}
+                    maxLength={2}
+                    placeholder="林，或欧阳"
+                    onChange={(e) => setSurname(e.target.value)}
+                  />
+                )}
               </Field>
               <BirthFields
+                years={years}
                 year={year}
                 month={month}
                 day={day}
@@ -1052,12 +1472,15 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
               {givenLen === 2 ? (
                 <div className="grid grid-cols-[1fr_auto] gap-2">
                   <Field label="辈分字，可空">
-                    <input
-                      className={control}
-                      value={generation}
-                      maxLength={1}
-                      onChange={(e) => setGeneration(e.target.value)}
-                    />
+                    {(id) => (
+                      <input
+                        id={id}
+                        className={control}
+                        value={generation}
+                        maxLength={1}
+                        onChange={(e) => setGeneration(e.target.value)}
+                      />
+                    )}
                   </Field>
                   <div>
                     <div className="mb-2 text-sm font-medium text-ink-soft">位置</div>
@@ -1076,39 +1499,51 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
                 </div>
               ) : null}
               <Field label="避开的字">
-                <input
-                  className={control}
-                  value={avoid}
-                  placeholder="不必多，写要躲开的"
-                  onChange={(e) => setAvoid(e.target.value)}
-                />
+                {(id) => (
+                  <input
+                    id={id}
+                    className={control}
+                    value={avoid}
+                    placeholder="不必多，写要躲开的"
+                    onChange={(e) => setAvoid(e.target.value)}
+                  />
+                )}
               </Field>
               <button
-                type="button"
-                onClick={() => runBaby()}
+                type="submit"
                 className="h-12 w-full rounded-sm bg-cinnabar text-base font-medium text-cinnabar-ink shadow-sm"
               >
                 衡名
               </button>
-            </div>
+            </form>
           ) : (
-            <div className="space-y-5 rounded-xl border border-line bg-paper-3 p-5">
-              <Field label="行业">
-                <select
-                  className={control}
-                  value={industryId}
-                  onChange={(e) => setIndustryId(e.target.value)}
-                >
-                  {INDUSTRIES.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name}
-                    </option>
-                  ))}
-                </select>
+            <form
+              className="space-y-5 rounded-xl border border-line bg-paper-3 p-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                runCompany();
+              }}
+            >
+              <Field label="行业" help={currentIndustry?.note}>
+                {(id) => (
+                  <select
+                    id={id}
+                    className={control}
+                    value={industryId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setIndustryId(nextId);
+                      if (!INDUSTRIES.find((i) => i.id === nextId)?.suffix) setWithSuffix(false);
+                    }}
+                  >
+                    {INDUSTRIES.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </Field>
-              <p className="text-sm text-ink-soft">
-                {INDUSTRIES.find((i) => i.id === industryId)?.note}
-              </p>
               <div>
                 <div className="mb-2 text-sm font-medium text-ink-soft">气质</div>
                 <div className="flex flex-wrap gap-2">
@@ -1121,28 +1556,46 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
               </div>
               <ElPicker value={brandPref} onChange={setBrandPref} />
               <Field label="想用的一个字，可空">
-                <input
-                  className={control}
-                  value={include}
-                  maxLength={1}
-                  onChange={(e) => setInclude(e.target.value)}
-                />
+                {(id) => (
+                  <input
+                    id={id}
+                    className={control}
+                    value={include}
+                    maxLength={1}
+                    onChange={(e) => setInclude(e.target.value)}
+                  />
+                )}
               </Field>
               <Field label="避开的字">
-                <input
-                  className={control}
-                  value={brandAvoid}
-                  onChange={(e) => setBrandAvoid(e.target.value)}
-                />
+                {(id) => (
+                  <input
+                    id={id}
+                    className={control}
+                    value={brandAvoid}
+                    onChange={(e) => setBrandAvoid(e.target.value)}
+                  />
+                )}
               </Field>
-              <Chip on={withSuffix} onClick={() => setWithSuffix((v) => !v)}>
-                附行业词
-              </Chip>
-              <Chip on={useFounder} onClick={() => setUseFounder((v) => !v)}>
-                按创办人生辰
-              </Chip>
+              <div>
+                <div className="flex flex-wrap gap-2">
+                  <Chip
+                    on={Boolean(currentIndustry?.suffix) && withSuffix}
+                    disabled={!currentIndustry?.suffix}
+                    onClick={() => setWithSuffix((v) => !v)}
+                  >
+                    附行业词
+                  </Chip>
+                  <Chip on={useFounder} onClick={() => setUseFounder((v) => !v)}>
+                    按创办人生辰
+                  </Chip>
+                </div>
+                {!currentIndustry?.suffix ? (
+                  <p className="mt-2 text-xs text-muted">该行业无固定后缀，暂不支持附行业词。</p>
+                ) : null}
+              </div>
               {useFounder ? (
                 <BirthFields
+                  years={years}
                   year={fYear}
                   month={fMonth}
                   day={fDay}
@@ -1160,16 +1613,15 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
                 />
               ) : null}
               <button
-                type="button"
-                onClick={() => runCompany()}
+                type="submit"
                 className="h-12 w-full rounded-sm bg-cinnabar text-base font-medium text-cinnabar-ink shadow-sm"
               >
                 衡字号
               </button>
-            </div>
+            </form>
           )}
 
-          {activeOut?.error ? <p className="text-sm text-cinnabar">{activeOut.error}</p> : null}
+          {activeOut?.error ? <p className="text-sm text-cinnabar" role="alert">{activeOut.error}</p> : null}
           {activeOut?.diagnosis ? (
             <div className="rounded-xl border border-line bg-paper-3 p-5">
               <h2 className="font-serif text-xl">五行所缺</h2>
@@ -1196,7 +1648,8 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
                 open={openId === idea.id}
                 saved={saved.some((s) => s.full === idea.full && s.kind === idea.kind)}
                 onOpen={() => setOpenId((id) => (id === idea.id ? null : idea.id))}
-                onSave={() => remember(idea)}
+                onToggleSave={() => toggleSaved(idea)}
+                onPoster={() => setPosterIdea(idea)}
               />
             ))}
             {aiRequest ? (
@@ -1220,9 +1673,13 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
                 open={openId === idea.id}
                 saved={saved.some((s) => s.full === idea.full && s.kind === idea.kind)}
                 onOpen={() => setOpenId((id) => (id === idea.id ? null : idea.id))}
-                onSave={() => remember(idea)}
+                onToggleSave={() => toggleSaved(idea)}
+                onPoster={() => setPosterIdea(idea)}
               />
             ))}
+            {ideas.length > 0 ? (
+              <ServiceCard onSwitchEval={() => selectTab("eval")} showEvalLink />
+            ) : null}
           </div>
           {activeOut && activeOut.pages > 1 ? (
             <button
@@ -1257,10 +1714,209 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
         </section>
       ) : null}
 
+      {tab === "eval" ? (
+        <section className="mt-5 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <Chip on={evalMode === "baby"} onClick={() => setEvalMode("baby")}>
+              新生儿
+            </Chip>
+            <Chip on={evalMode === "company"} onClick={() => setEvalMode("company")}>
+              公司
+            </Chip>
+            <button type="button" className="min-h-11 px-2 text-sm text-muted" onClick={fillEvalSample}>
+              填一组示例对比
+            </button>
+          </div>
+
+          <form
+            className="space-y-5 rounded-xl border border-line bg-paper-3 p-5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              runEval();
+            }}
+          >
+            <Field
+              label={evalMode === "baby" ? "输入备选名字（1–5 个）" : "输入备选字号（1–5 个）"}
+              help="每行一个，或用顿号、逗号、空格隔开。程序会按音律、字义、康熙笔画、典籍出处与常见谐音横向对比。"
+            >
+              {(id) => (
+                <textarea
+                  id={id}
+                  rows={4}
+                  value={evalInput}
+                  onChange={(e) => setEvalInput(e.target.value)}
+                  placeholder={evalMode === "baby" ? "例如：\n林清和\n林知衡\n林书白" : "例如：\n见川\n长物集\n青禾"}
+                  className="w-full rounded-sm border border-line bg-paper px-3 py-2.5 text-base leading-7 text-ink"
+                />
+              )}
+            </Field>
+
+            {evalMode === "baby" ? (
+              <Field label="姓氏（选填，若上方已写全名可留空）">
+                {(id) => (
+                  <input
+                    id={id}
+                    className={control}
+                    value={evalSurname}
+                    maxLength={2}
+                    placeholder="林，或欧阳"
+                    onChange={(e) => setEvalSurname(e.target.value)}
+                  />
+                )}
+              </Field>
+            ) : (
+              <Field
+                label="所属行业"
+                help={INDUSTRIES.find((i) => i.id === evalIndustryId)?.note}
+              >
+                {(id) => (
+                  <select
+                    id={id}
+                    className={control}
+                    value={evalIndustryId}
+                    onChange={(e) => setEvalIndustryId(e.target.value)}
+                  >
+                    {INDUSTRIES.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            )}
+
+            <div>
+              <div className="mb-2 text-sm font-medium text-ink-soft">参考气质</div>
+              <div className="flex flex-wrap gap-2">
+                {STYLES.map((s) => (
+                  <Chip key={s} on={evalStyle === s} onClick={() => setEvalStyle(s)}>
+                    {s}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <Chip on={evalUseBirth} onClick={() => setEvalUseBirth((v) => !v)}>
+                结合生辰八字一起测（可选）
+              </Chip>
+            </div>
+            {evalUseBirth ? (
+              <BirthFields
+                years={years}
+                year={year}
+                month={month}
+                day={day}
+                hour={hour}
+                clock={clock}
+                gender={gender}
+                longitude={longitude}
+                setYear={setYear}
+                setMonth={setMonth}
+                setDay={setDay}
+                setHour={setHour}
+                setClock={setClock}
+                setGender={setGender}
+                setLongitude={setLongitude}
+              />
+            ) : null}
+
+            <button
+              type="submit"
+              className="h-12 w-full rounded-sm bg-cinnabar text-base font-medium text-cinnabar-ink shadow-sm"
+            >
+              开始评测对比
+            </button>
+          </form>
+
+          {evalOut?.error ? (
+            <p className="text-sm text-cinnabar" role="alert">
+              {evalOut.error}
+            </p>
+          ) : null}
+          {evalOut?.diagnosis ? (
+            <div className="rounded-xl border border-line bg-paper-3 p-4 text-sm leading-relaxed text-ink-soft">
+              {evalOut.diagnosis}
+            </div>
+          ) : null}
+
+          <div ref={evalListRef} className="space-y-3">
+            {evalOut && evalOut.ideas.length >= 2 ? (
+              <div className="overflow-x-auto rounded-xl border border-line bg-paper-3 p-4">
+                <h2 className="font-serif text-lg">横向对比表</h2>
+                <table className="mt-3 w-full min-w-[34rem] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-line text-xs text-muted">
+                      <th className="py-2 pr-3 font-medium">名字</th>
+                      <th className="px-2 py-2 font-medium">综合分</th>
+                      <th className="px-2 py-2 font-medium">{evalMode === "baby" ? "命局" : "行业"}</th>
+                      <th className="px-2 py-2 font-medium">音律</th>
+                      <th className="px-2 py-2 font-medium">字义</th>
+                      <th className="px-2 py-2 font-medium">典籍出处</th>
+                      <th className="pl-2 py-2 font-medium">留意项</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {evalOut.ideas.map((idea, idx) => (
+                      <tr key={idea.id}>
+                        <td className="py-2.5 pr-3 font-serif text-base">
+                          {idea.full}
+                          {idx === 0 ? (
+                            <span className="ml-1.5 rounded-full bg-cinnabar/10 px-2 py-0.5 font-sans text-[11px] text-cinnabar">
+                              综合最稳
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-2 py-2.5 tabular-nums font-medium text-cinnabar">{idea.score}</td>
+                        <td className="px-2 py-2.5 tabular-nums text-ink-soft">{idea.scoreBreakdown.bazi}</td>
+                        <td className="px-2 py-2.5 tabular-nums text-ink-soft">{idea.scoreBreakdown.tone}</td>
+                        <td className="px-2 py-2.5 tabular-nums text-ink-soft">{idea.scoreBreakdown.meaning}</td>
+                        <td className="px-2 py-2.5 text-xs text-ink-soft">
+                          {idea.citations?.[0] ? `《${idea.citations[0].source}》` : "—"}
+                        </td>
+                        <td className="pl-2 py-2.5 text-xs text-muted">
+                          {idea.warnings?.length ? `${idea.warnings.length} 项提醒` : "无明显隐患"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+
+            {evalOut?.ideas.map((idea, idx) => (
+              <NameCard
+                key={idea.id}
+                idea={idea}
+                badge={evalOut.ideas.length >= 2 && idx === 0 ? "综合最稳" : undefined}
+                open={evalOpenId === idea.id}
+                saved={saved.some((s) => s.full === idea.full && s.kind === idea.kind)}
+                onOpen={() => setEvalOpenId((id) => (id === idea.id ? null : idea.id))}
+                onToggleSave={() => toggleSaved(idea)}
+                onPoster={() => setPosterIdea(idea)}
+              />
+            ))}
+
+            {evalAiRequest ? (
+              <AiInsightPanel
+                key={`eval|${evalMode}|${evalStyle}|${evalAiRequest.candidates.map((c) => c.full).join("|")}`}
+                request={evalAiRequest}
+              />
+            ) : null}
+
+            {evalOut?.ideas.length ? (
+              <ServiceCard onSwitchEval={() => selectTab("eval")} showEvalLink={false} />
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
       {tab === "chart" ? (
         <section className="mt-5 space-y-4 rounded-xl border border-line bg-paper-3 p-5">
           <h2 className="font-serif text-xl">看八字</h2>
           <BirthFields
+            years={years}
             year={year}
             month={month}
             day={day}
@@ -1286,7 +1942,7 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
             className="h-12 w-full rounded-sm bg-cinnabar font-medium text-cinnabar-ink"
             onClick={() => {
               setMode("baby");
-              setTab("name");
+              selectTab("name");
             }}
           >
             用这张盘取名
@@ -1297,12 +1953,15 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
       {tab === "lex" ? (
         <section className="mt-5 space-y-4">
           <Field label="查字">
-            <input
-              className={control}
-              value={query}
-              placeholder="一个字，或拼音"
-              onChange={(e) => setQuery(e.target.value)}
-            />
+            {(id) => (
+              <input
+                id={id}
+                className={control}
+                value={query}
+                placeholder="一个字，或无声调拼音（如 lin）"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            )}
           </Field>
           <div className="flex flex-wrap gap-2">
             <Chip on={lexEl === "全部"} onClick={() => setLexEl("全部")}>
@@ -1317,29 +1976,35 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
           <p className="text-xs leading-relaxed text-muted">
             笔画按《康熙字典》繁体口径，氵作水、艹作艸，所以常和简体手写笔画不同。五行是取名用的传统归类，不是字义本身。
           </p>
-          <ul className="space-y-2">
-            {lex.map((g) => {
-              const named = lookupName(g.c);
-              return (
-                <li key={g.c} className="rounded-lg border border-line bg-paper-3 px-4 py-3">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <span className="font-serif text-2xl">{g.c}</span>
-                    <span className="text-sm text-muted">{toneMark(g.py, g.tone)}</span>
-                  </div>
-                  <p className="mt-1 text-sm text-ink-soft">
-                    <ElText el={g.el} /> · {g.rad || "—"}部 · 康熙 {g.st} 画
-                    {g.trad !== g.c ? ` · 繁体 ${g.trad}` : ""}
-                  </p>
-                  {named ? <p className="mt-1 text-sm text-ink-soft">{named.gloss}</p> : null}
-                </li>
-              );
-            })}
-          </ul>
           {!query && lexEl === "全部" ? (
             <p className="text-sm text-muted">
               先输入要查的字。不输入时，只露出这一行五行里的前一批。
             </p>
           ) : null}
+          {lex.length === 0 ? (
+            <p className="rounded-xl border border-line bg-paper-3 p-5 text-sm text-muted">
+              未找到匹配的字，可输入单个汉字或无声调拼音（如 lin）。
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {lex.map((g) => {
+                const named = lookupName(g.c);
+                return (
+                  <li key={g.c} className="rounded-lg border border-line bg-paper-3 px-4 py-3">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="font-serif text-2xl">{g.c}</span>
+                      <span className="text-sm text-muted">{toneMark(g.py, g.tone)}</span>
+                    </div>
+                    <p className="mt-1 text-sm text-ink-soft">
+                      <ElText el={g.el} /> · {g.rad || "—"}部 · 康熙 {g.st} 画
+                      {g.trad !== g.c ? ` · 繁体 ${g.trad}` : ""}
+                    </p>
+                    {named ? <p className="mt-1 text-sm text-ink-soft">{named.gloss}</p> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       ) : null}
 
@@ -1355,29 +2020,44 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
                 key={s.id}
                 className="flex items-start justify-between gap-3 rounded-xl border border-line bg-paper-3 p-5"
               >
-                <div>
-                  <h3 className="font-serif text-2xl">{s.full}</h3>
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <h2 className="font-serif text-2xl">{s.full}</h2>
+                    <span className="text-xs tabular-nums text-cinnabar">{s.score} 分</span>
+                  </div>
                   <p className="mt-1 text-sm text-muted">{s.pinyin}</p>
                   <p className="mt-1 text-sm text-ink-soft">
                     {s.kind === "baby" ? "人名" : "字号"} · {s.note}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="min-h-11 shrink-0 text-sm text-muted"
-                  onClick={() => forget(s.id)}
-                >
-                  移除
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    className="min-h-11 px-2 text-sm text-ink-soft"
+                    aria-live="polite"
+                    onClick={() => void copySaved(s.id, s.full)}
+                  >
+                    {savedCopiedId === s.id ? "已复制" : "复制"}
+                  </button>
+                  <button
+                    type="button"
+                    className="min-h-11 px-2 text-sm text-muted"
+                    onClick={() => forget(s.id)}
+                  >
+                    移除
+                  </button>
+                </div>
               </article>
             ))
           )}
         </section>
       ) : null}
+      </main>
 
-      <footer className="mt-10 text-xs leading-relaxed text-muted">
-        问道用节气排八字，用喜用神定五行，用平仄看音律，用康熙笔画算五格。五格数理是姓名学传统，和八字不是同一套学问，两列对照即可，不必强行合成一个分数。
+      <footer className="mt-10 border-t border-line pt-5 text-xs leading-relaxed text-muted">
+        问道用节气排八字，用喜用神定五行，用平仄看音律，用康熙笔画算五格，并检索真实古典文献原句作参照。五格数理是姓名学传统，和八字不是同一套学问，两列对照即可，不必强行合成一个分数。
       </footer>
-    </main>
+      {posterIdea ? <PosterModal idea={posterIdea} onClose={() => setPosterIdea(null)} /> : null}
+    </div>
   );
 }

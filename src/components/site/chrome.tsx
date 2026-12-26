@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { COMMERCIAL } from "@/lib/site/commercial";
 
 export const NAV = [
   { to: "/name", label: "取名", search: {} },
@@ -21,7 +22,7 @@ export function SiteNav({
 }) {
   return (
     <nav className={`site-nav ${className}`} aria-label="站点导航">
-      {NAV.filter((n) => !omit.includes(n.label)).map((n) => (
+      {NAV.filter((n) => !omit.includes(n.label) && !(COMMERCIAL.hideLiuyao && n.label === "六爻")).map((n) => (
         <Link
           key={n.label}
           to={n.to}
@@ -38,7 +39,7 @@ export function SiteNav({
 
 export function SiteShell({ active, children, wide = false }: { active?: string; children: ReactNode; wide?: boolean }) {
   return (
-    <main className={`mx-auto min-h-screen px-4 pb-16 pt-4 sm:px-6 ${wide ? "max-w-5xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto min-h-screen px-4 pb-16 pt-4 sm:px-6 ${wide ? "max-w-5xl" : "max-w-3xl"}`}>
       <header className="landing-header flex items-center justify-between gap-4">
         <Link to="/" className="landing-brand inline-flex items-center gap-3" aria-label="返回问道首页">
           <span className="landing-mark" aria-hidden="true">问</span>
@@ -47,12 +48,12 @@ export function SiteShell({ active, children, wide = false }: { active?: string;
         <SiteNav active={active} className="hidden sm:flex" />
       </header>
       <SiteNav active={active} className="mt-3 sm:hidden" />
-      {children}
+      <main>{children}</main>
       <footer className="landing-footer mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-xs text-muted">
         <span>问道 · 取名有据</span>
         <span>传统文化参照，不构成命运结论。</span>
       </footer>
-    </main>
+    </div>
   );
 }
 
@@ -69,8 +70,8 @@ export function Basis({ items, title = "依据" }: { items: string[]; title?: st
     <section className="basis-box mt-6 rounded-2xl border border-line bg-paper-3 p-4">
       <h2 className="font-serif text-lg">【{title}】</h2>
       <ul className="mt-2 space-y-2 text-sm leading-6 text-ink-soft">
-        {items.map((t) => (
-          <li key={t}>{t}</li>
+        {items.map((t, index) => (
+          <li key={`${index}-${t}`}>{t}</li>
         ))}
       </ul>
     </section>

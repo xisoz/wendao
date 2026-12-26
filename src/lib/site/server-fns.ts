@@ -16,7 +16,8 @@ export const fetchArticleList = createServerFn({ method: "GET" })
       const { getSql } = await import("../db");
       const { listPublic } = await import("./articles-repo");
       return await listPublic(await getSql(), data);
-    } catch {
+    } catch (err) {
+      console.warn("[articles] fallback:", err instanceof Error ? err.message : String(err));
       const { fallbackArticleList } = await import("./fallback-articles");
       return fallbackArticleList(data);
     }
@@ -34,7 +35,8 @@ export const fetchArticle = createServerFn({ method: "GET" })
       // 服务端渲染：白名单 Markdown → 已转义 HTML
       const { body, ...rest } = a;
       return { ...rest, html: mdToHtml(stripLeadingTitle(body, a.title)) };
-    } catch {
+    } catch (err) {
+      console.warn("[articles] fallback:", err instanceof Error ? err.message : String(err));
       const { fallbackArticleBySlug } = await import("./fallback-articles");
       return fallbackArticleBySlug(data.slug);
     }

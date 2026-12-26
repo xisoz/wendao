@@ -30,7 +30,7 @@ function secret(): string | null {
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 const hmac = (key: string, data: string) => createHmac("sha256", key).update(data).digest("base64url");
 
-function safeEq(a: string, b: string): boolean {
+export function safeEq(a: string, b: string): boolean {
   const ha = createHash("sha256").update(a).digest();
   const hb = createHash("sha256").update(b).digest();
   return timingSafeEqual(ha, hb) && a.length === b.length;
@@ -113,13 +113,17 @@ export function sessionCookie(req: Request, token: string, maxAgeSec = SESSION_T
   return `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${secure ? "; Secure" : ""}`;
 }
 
-/** 同源检查：有 Origin 头时必须与请求 Host 一致。 */
+/** 同源检查：拒绝 cross-site，不信任 x-forwarded-host，并核对 Origin/Referer 协议与主机。 */
 export function sameOrigin(req: Request): boolean {
-  const origin = req.headers.get("origin");
-  if (!origin) return true;
+  if (req.headers.get("sec-fetch-site") === "cross-site") return false;
+  const source = req.headers.get("origin") || req.headers.get("referer");
+  if (!source) return true;
   try {
-    const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? new URL(req.url).host;
-    return new URL(origin).host === host;
+    const reqUrl = new URL(req.url);
+    const candidate = new URL(source);
+    if (candidate.host !== reqUrl.host) return false;
+    const forwardedHttps = req.headers.get("x-forwarded-proto") === "https";
+    return candidate.protocol === reqUrl.protocol || (candidate.protocol === "https:" && forwardedHttps);
   } catch {
     return false;
   }

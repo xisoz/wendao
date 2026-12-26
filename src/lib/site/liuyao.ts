@@ -75,6 +75,14 @@ export const dayRel = (d: string, e: string) => (d === e ? "扶" : G[d] === e ? 
 const STATE_WORD: Record<string, string> = { 旺: "临月同气", 相: "得月建生", 休: "生月建而泄", 囚: "克月建而耗", 死: "受月建克" };
 const DAY_WORD: Record<string, string> = { 扶: "日辰比扶", 生: "日辰生之", 克: "日辰克之", 泄: "生日辰而泄", 耗: "克日辰而耗" };
 export const DISCLAIMER = "以上为传统文化参照，不构成命运结论或决策依据。";
+export const LIUYAO_BASIS: string[] = [
+  "以钱代蓍：三枚铜钱掷六次，自下而上成卦。背记 3、字记 2，合 9 为老阳○、6 为老阴×（动爻，自变），7 少阳、8 少阴（静）。《火珠林》法。",
+  "装卦：京房八宫定宫与世应，纳甲配干支；六亲按本卦宫五行论，变爻亦从本宫（《卜筮正宗》体例）。",
+  "旺衰：月建论旺相休囚死，日辰论生扶克泄耗；旬空依日辰所在之旬（《增删卜易》体例）。",
+  "六神依日干起：甲乙起青龙、丙丁起朱雀、戊勾陈、己螣蛇、庚辛白虎、壬癸玄武，自初爻而上。",
+  "用神须按所问另取（如问财看妻财、问事业看官鬼），此处只列世应旺衰。",
+  "程序以随机数模拟掷钱，不同于亲手摇卦。",
+];
 const SENSITIVE = /病|癌|手术|药|官司|诉讼|律师|股票|基金|投资|理财|贷款|币/;
 
 export interface YaoRow {
@@ -116,20 +124,12 @@ export function castLiuyao(question: string, { now = Date.now(), rng, sums }: { 
   const notes = [
     ...(SENSITIVE.test(q) ? ["所问涉及健康、法律或财务，请以医生、律师或持牌专业人士的意见为准。"] : []),
   ];
-  const basis = [
-    "以钱代蓍：三枚铜钱掷六次，自下而上成卦。背记 3、字记 2，合 9 为老阳○、6 为老阴×（动爻，自变），7 少阳、8 少阴（静）。《火珠林》法。",
-    "装卦：京房八宫定宫与世应，纳甲配干支；六亲按本卦宫五行论，变爻亦从本宫（《卜筮正宗》体例）。",
-    "旺衰：月建论旺相休囚死，日辰论生扶克泄耗；旬空依日辰所在之旬（《增删卜易》体例）。",
-    "六神依日干起：甲乙起青龙、丙丁起朱雀、戊勾陈、己螣蛇、庚辛白虎、壬癸玄武，自初爻而上。",
-    "用神须按所问另取（如问财看妻财、问事业看官鬼），此处只列世应旺衰。",
-    "程序以随机数模拟掷钱，不同于亲手摇卦。",
-  ];
-  return { question: q, sums: s, moving, analysis: a, month, day, xunkong: xk, rows, shiYing, notes, basis };
+  return { question: q, sums: s, moving, analysis: a, month, day, xunkong: xk, rows, shiYing, notes, basis: LIUYAO_BASIS };
 }
 
-/** 文本卡片（与原公众号回复格式一致，供测试与分享）。 */
-export function liuyaoText(question: string, opts: Parameters<typeof castLiuyao>[1] = {}) {
-  const r = castLiuyao(question, opts), a = r.analysis, W = "\u3000";
+/** 格式化已起出的卦象为纯文本（供复制与分享）。 */
+export function formatLiuyaoResult(r: ReturnType<typeof castLiuyao>): string {
+  const a = r.analysis, W = "\u3000";
   const lines = r.rows.map((y) => `${y.pos} ${y.shenShort} ${y.yang ? "▅▅▅" : "▅ ▅"}${y.mark || W}${y.qin}${y.gan}${y.zhi}${y.el}${y.shi ? "世" : y.ying ? "应" : W}${y.change ? `→${y.change.qin}${y.change.gan}${y.change.zhi}${y.change.el}` : ""}`);
   const sec = (h: string, b: string | string[]) => [`【${h}】`, ...([] as string[]).concat(b).map((l) => W + l)];
   return [
@@ -143,4 +143,9 @@ export function liuyaoText(question: string, opts: Parameters<typeof castLiuyao>
     ...sec("说明", [...r.notes, ...r.basis]),
     DISCLAIMER,
   ].join("\n");
+}
+
+/** 文本卡片（与原公众号回复格式一致，供测试与分享）。 */
+export function liuyaoText(question: string, opts: Parameters<typeof castLiuyao>[1] = {}) {
+  return formatLiuyaoResult(castLiuyao(question, opts));
 }

@@ -6,7 +6,12 @@ export const Route = createFileRoute("/uploads/$name")({
       GET: async ({ params }) => {
         const { readUpload } = await import("@/lib/site/upload");
         const f = await readUpload(params.name);
-        if (!f) return new Response("Not found", { status: 404 });
+        if (!f) {
+          return new Response("文件不存在", {
+            status: 404,
+            headers: { "content-type": "text/plain; charset=utf-8" },
+          });
+        }
         return new Response(new Uint8Array(f.buf), {
           headers: {
             "content-type": f.mime,

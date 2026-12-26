@@ -1,5 +1,4 @@
 import type { ErrorComponentProps } from "@tanstack/react-router";
-import { TriangleAlert } from "lucide-react";
 
 const FALLBACK_MESSAGE = "发生意外错误，请尝试刷新页面。";
 
@@ -18,7 +17,20 @@ export function AppErrorComponent({ error }: ErrorComponentProps) {
       }
     >
       <span className="text-cinnabar" aria-hidden="true">
-        <TriangleAlert className="size-10" strokeWidth={2} />
+        <svg
+          viewBox="0 0 24 24"
+          className="size-10"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
       </span>
       <h1 className="font-serif text-xl">页面出错了</h1>
       <p className="max-w-md text-sm break-words text-ink-soft">

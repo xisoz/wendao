@@ -78,3 +78,24 @@ test("local fallback stays useful without inventing a new score", () => {
   );
   assert.doesNotMatch(JSON.stringify(result), /必然|改命|保证旺财/);
 });
+
+test("local fallback weaves verified citations and warnings into narrative", () => {
+  const withRag: AiExplainRequest = {
+    ...request,
+    candidates: [
+      {
+        ...request.candidates[0],
+        citations: [
+          { source: "诗经", chapter: "郑风·野有蔓草", quote: "有美一人，清扬婉兮。" },
+        ],
+        warnings: ["连读拼音接近常见谐音词，建议大声多读几遍确认听感。"],
+      },
+      request.candidates[1],
+    ],
+  };
+  assert.equal(AiExplainRequestSchema.safeParse(withRag).success, true);
+  const result = buildLocalNarrative(withRag);
+  assert.equal(AiNarrativeSchema.safeParse(result).success, true);
+  assert.ok(result.items[0].strengths.some((s) => s.includes("诗经") && s.includes("清扬婉兮")));
+  assert.ok(result.items[0].cautions.some((c) => c.includes("谐音")));
+});

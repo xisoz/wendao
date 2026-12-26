@@ -8,8 +8,12 @@ export const esc = (s: unknown): string => String(s).replace(/[&<>"']/g, (c) => 
 
 export const UPLOAD_URL_RE = /^\/uploads\/[a-f0-9]{24}\.(jpg|png|webp)$/;
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/; // eslint-disable-line no-control-regex
+const TABLE_SEP_RE = /^(?:\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*|\s*\|?\s*:?-{2,}:?\s*\|?\s*)$/;
+
 export function safeUrl(u: string, img = false): string | null {
   const v = String(u).trim();
+  if (!v || CONTROL_CHAR_RE.test(v)) return null;
   if (img) return UPLOAD_URL_RE.test(v) ? v : null;
   // 拒绝协议相对地址 //evil.com 与反斜杠变体
   if (/^\/[\\/]/.test(v)) return null;
@@ -18,25 +22,31 @@ export function safeUrl(u: string, img = false): string | null {
 
 function inline(src: string): string {
   const parts: string[] = [];
-  let s = src.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt: string, u: string) => {
-    const v = safeUrl(u, true);
-    parts.push(v ? `<img src="${esc(v)}" alt="${esc(alt)}" loading="lazy">` : esc(alt));
+  const stash = (html: string) => {
+    parts.push(html);
     return `\uE000${parts.length - 1}\uE001`;
+  };
+  let s = src.replace(/`([^`]+)`/g, (_m, code: string) => stash(`<code>${esc(code)}</code>`));
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_m, alt: string, u: string) => {
+    const v = safeUrl(u, true);
+    return stash(v ? `<img src="${esc(v)}" alt="${esc(alt)}" loading="lazy" decoding="async">` : esc(alt));
   });
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, t: string, u: string) => {
     const v = safeUrl(u);
-    parts.push(
+    return stash(
       v
-        ? `<a href="${esc(v)}"${/^https?:/i.test(v) ? ' rel="noopener nofollow" target="_blank"' : ""}>${esc(t)}</a>`
+        ? `<a href="${esc(v)}"${/^https?:/i.test(v) ? ' rel="noopener noreferrer nofollow" target="_blank"' : ""}>${esc(t)}</a>`
         : esc(t),
     );
-    return `\uE000${parts.length - 1}\uE001`;
   });
-  return esc(s)
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\uE000(\d+)\uE001/g, (_m, i: string) => parts[Number(i)]);
+  let out = esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  for (let pass = 0; pass < 3 && out.includes("\uE000"); pass++) {
+    out = out.replace(/\uE000(\d+)\uE001/g, (_m, i: string) => parts[Number(i)] ?? "");
+  }
+  return out;
 }
+
+const BLOCK_START_RE = /^(?:#{1,6}\s|>|\||-\s|\d+\.\s)/;
 
 export function mdToHtml(md: string): string {
   const L = String(md ?? "")
@@ -50,8 +60,8 @@ export function mdToHtml(md: string): string {
     const l = L[i];
     let m: RegExpMatchArray | null;
     if (!l.trim()) { i++; continue; }
-    if ((m = l.match(/^(#{1,3})\s+(.*)/))) {
-      const n = Math.max(2, m[1].length);
+    if ((m = l.match(/^(#{1,6})\s+(.*)/))) {
+      const n = Math.min(4, Math.max(2, m[1].length));
       out.push(`<h${n}>${inline(m[2])}</h${n}>`);
       i++;
       continue;
@@ -65,10 +75,11 @@ export function mdToHtml(md: string): string {
     if (l.startsWith("|")) {
       const rows: string[] = [];
       while (i < L.length && L[i].startsWith("|")) rows.push(L[i++]);
-      const cells = (r: string) => r.split("|").slice(1, -1).map((c) => c.trim());
-      const [hd, , ...b] = rows;
+      const cells = (r: string) => r.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const [hd, maybeSep, ...rest] = rows;
+      const bodyRows = maybeSep && TABLE_SEP_RE.test(maybeSep) ? rest : rows.slice(1);
       out.push(
-        `<div class="table-wrap"><table><thead><tr>${cells(hd).map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${b
+        `<div class="table-wrap"><table><thead><tr>${cells(hd).map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${bodyRows
           .map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
           .join("")}</tbody></table></div>`,
       );
@@ -84,7 +95,8 @@ export function mdToHtml(md: string): string {
       continue;
     }
     const p: string[] = [];
-    while (i < L.length && L[i].trim() && !/^(#|>|\||-\s|\d+\.\s)/.test(L[i])) p.push(L[i++]);
+    while (i < L.length && L[i].trim() && !BLOCK_START_RE.test(L[i])) p.push(L[i++]);
+    if (p.length === 0) p.push(L[i++]);
     out.push(`<p>${inline(p.join(""))}</p>`);
   }
   return out.join("\n");

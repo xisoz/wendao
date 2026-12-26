@@ -1,7 +1,7 @@
 // 站长后台 API：/api/admin/*。纯 Request → Response，便于单测。
 import type { Sql } from "../db.ts";
 import {
-  adminPassword, checkPassword, clientIp, COOKIE, createSession, RateLimiter, readCookie, revokeSession, sameOrigin, sessionCookie, verifySession,
+  adminPassword, checkPassword, clientIp, COOKIE, createSession, RateLimiter, readCookie, revokeSession, safeEq, sameOrigin, sessionCookie, verifySession,
 } from "./admin-auth.ts";
 import { createArticle, deleteArticle, getById, listAll, updateArticle, ValidationError, type ArticleInput } from "./articles-repo.ts";
 import { UPLOAD_URL_RE } from "./markdown.ts";
@@ -51,13 +51,40 @@ async function readJsonObject(req: Request, maxBytes = MAX_JSON_BYTES): Promise<
 
 class PayloadTooLargeError extends Error {}
 
-async function cleanupCoverIfUnused(sql: Sql, url: string | null | undefined, dir?: string): Promise<void> {
+const BODY_UPLOAD_RE = /\/uploads\/[a-f0-9]{24}\.(?:jpg|png|webp)/g;
+
+function extractUploadUrls(text: string | null | undefined): string[] {
+  if (!text) return [];
+  return Array.from(new Set(text.match(BODY_UPLOAD_RE) ?? []));
+}
+
+async function cleanupUploadIfUnused(sql: Sql, url: string | null | undefined, dir?: string): Promise<void> {
   if (!url || !UPLOAD_URL_RE.test(url)) return;
   const rows = await sql.query(
     `select 1 from articles where cover = $1 or position($1 in body) > 0 limit 1`,
     [url],
   );
   if (rows.length === 0) await deleteUpload(url, dir).catch(() => undefined);
+}
+
+async function cleanupRemovedUploads(
+  sql: Sql,
+  prev: { cover: string | null; body: string } | null,
+  next: { cover: string | null; body: string } | null,
+  dir?: string,
+): Promise<void> {
+  if (!prev) return;
+  const prevUrls = new Set<string>([
+    ...(prev.cover && UPLOAD_URL_RE.test(prev.cover) ? [prev.cover] : []),
+    ...extractUploadUrls(prev.body),
+  ]);
+  const nextUrls = new Set<string>([
+    ...(next?.cover && UPLOAD_URL_RE.test(next.cover) ? [next.cover] : []),
+    ...extractUploadUrls(next?.body),
+  ]);
+  for (const url of prevUrls) {
+    if (!nextUrls.has(url)) await cleanupUploadIfUnused(sql, url, dir);
+  }
 }
 
 export interface AdminDeps {
@@ -79,7 +106,7 @@ export async function handleAdmin(req: Request, deps: AdminDeps): Promise<Respon
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/api\/admin\/?/, "").replace(/\/+$/, "");
   const method = req.method.toUpperCase();
-  if (!adminPassword()) return json({ error: "后台未启用：请设置 ADMIN_PASSWORD 环境变量" }, 503);
+  if (!adminPassword()) return json({ error: "后台未启用" }, 503);
 
   const session = verifySession(readCookie(req, COOKIE));
   const mutating = method !== "GET" && method !== "HEAD";
@@ -88,6 +115,9 @@ export async function handleAdmin(req: Request, deps: AdminDeps): Promise<Respon
   if (path === "session" && method === "GET") return json({ authed: !!session, csrf: session?.csrf ?? null });
 
   if (path === "login" && method === "POST") {
+    if (!req.headers.get("content-type")?.includes("application/json")) {
+      return json({ error: "请求格式不正确" }, 415);
+    }
     const ip = clientIp(req);
     if (deps.limiter.blocked(ip)) return json({ error: "尝试次数过多，请 15 分钟后再试" }, 429);
     let body: Record<string, unknown> = {};
@@ -107,7 +137,9 @@ export async function handleAdmin(req: Request, deps: AdminDeps): Promise<Respon
   }
 
   if (!session) return json({ error: "请先登录" }, 401);
-  if (mutating && req.headers.get("x-csrf-token") !== session.csrf) return json({ error: "CSRF 校验失败，请刷新页面" }, 403);
+  if (mutating && !safeEq(req.headers.get("x-csrf-token") ?? "", session.csrf)) {
+    return json({ error: "CSRF 校验失败，请刷新页面" }, 403);
+  }
 
   if (path === "logout" && method === "POST") {
     revokeSession(readCookie(req, COOKIE));
@@ -135,10 +167,18 @@ export async function handleAdmin(req: Request, deps: AdminDeps): Promise<Respon
     return r.ok ? json(r) : json({ error: r.error }, r.status);
   }
 
-  const sql = await deps.getSql();
   const m = path.match(/^articles(?:\/(\d+))?$/);
   if (!m) return json({ error: "未找到" }, 404);
   const id = m[1] ? Number(m[1]) : null;
+  if (id !== null && (!Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647)) {
+    return json({ error: "未找到" }, 404);
+  }
+  let sql: Sql;
+  try {
+    sql = await deps.getSql();
+  } catch {
+    return json({ error: "数据库暂不可用" }, 503);
+  }
   try {
     if (id == null && method === "GET") return json({ items: await listAll(sql) });
     if (id == null && method === "POST") {
@@ -154,22 +194,21 @@ export async function handleAdmin(req: Request, deps: AdminDeps): Promise<Respon
       const body = await readJsonObject(req);
       const a = await updateArticle(sql, id, body as unknown as ArticleInput);
       if (!a) return json({ error: "未找到" }, 404);
-      if (prev?.cover && prev.cover !== a.cover) {
-        await cleanupCoverIfUnused(sql, prev.cover, deps.uploadDir);
-      }
+      await cleanupRemovedUploads(sql, prev, a, deps.uploadDir);
       return json({ item: a });
     }
     if (id != null && method === "DELETE") {
       const prev = await getById(sql, id);
       const ok = await deleteArticle(sql, id);
       if (!ok) return json({ error: "未找到" }, 404);
-      if (prev?.cover) await cleanupCoverIfUnused(sql, prev.cover, deps.uploadDir);
+      await cleanupRemovedUploads(sql, prev, null, deps.uploadDir);
       return json({ ok: true });
     }
   } catch (e) {
     if (e instanceof PayloadTooLargeError) return json({ error: "请求内容过大" }, 413);
     if (e instanceof ValidationError) return json({ error: e.message }, 400);
     if (e instanceof SyntaxError) return json({ error: "请求格式不正确" }, 400);
+    if ((e as { code?: string })?.code === "23505") return json({ error: "链接名已被占用" }, 400);
     throw e;
   }
   return json({ error: "方法不支持" }, 405);

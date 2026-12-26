@@ -91,7 +91,9 @@ function parseSeedArticles(source: string): Article[] {
   return articles;
 }
 
-export const fallbackArticles = parseSeedArticles(seedSql);
+export const fallbackArticles = parseSeedArticles(seedSql).filter(
+  (article) => article.status === "published",
+);
 
 function asSummary(article: Article): ArticleSummary {
   const { body, ...summary } = article;
@@ -114,14 +116,21 @@ export function fallbackArticleList({
       if (pinnedFirst) return pinnedFirst;
       return (b.published_at ?? "").localeCompare(a.published_at ?? "");
     });
-  const categories = Array.from(
-    fallbackArticles.reduce((counts, article) => {
-      if (article.category) counts.set(article.category, (counts.get(article.category) ?? 0) + 1);
-      return counts;
-    }, new Map<string, number>()),
-  )
-    .map(([name, n]) => ({ category: name, n }))
-    .sort((a, b) => a.category.localeCompare(b.category, "zh-CN"));
+  const catStats = new Map<string, { n: number; earliest: string }>();
+  for (const article of fallbackArticles) {
+    if (!article.category) continue;
+    const prev = catStats.get(article.category);
+    const ts = article.published_at ?? "9999-12-31T23:59:59.999Z";
+    if (!prev) {
+      catStats.set(article.category, { n: 1, earliest: ts });
+    } else {
+      prev.n += 1;
+      if (ts < prev.earliest) prev.earliest = ts;
+    }
+  }
+  const categories = Array.from(catStats.entries())
+    .sort((a, b) => a[1].earliest.localeCompare(b[1].earliest))
+    .map(([name, info]) => ({ category: name, n: info.n }));
 
   return {
     items: filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE).map(asSummary),
