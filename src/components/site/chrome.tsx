@@ -49,7 +49,7 @@ export function SiteShell({ active, children, wide = false }: { active?: string;
       <SiteNav active={active} className="mt-3 sm:hidden" />
       {children}
       <footer className="landing-footer mt-12 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-xs text-muted">
-        <span>问道 · Name with reason</span>
+        <span>问道 · 取名有据</span>
         <span>传统文化参照，不构成命运结论。</span>
       </footer>
     </main>

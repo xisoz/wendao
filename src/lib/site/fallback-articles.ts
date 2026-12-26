@@ -115,7 +115,7 @@ export function fallbackArticleList({
       return (b.published_at ?? "").localeCompare(a.published_at ?? "");
     });
   const categories = Array.from(
-    filtered.reduce((counts, article) => {
+    fallbackArticles.reduce((counts, article) => {
       if (article.category) counts.set(article.category, (counts.get(article.category) ?? 0) + 1);
       return counts;
     }, new Map<string, number>()),

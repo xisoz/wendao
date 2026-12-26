@@ -163,8 +163,8 @@ const starterArticles: HomeArticle[] = [
   },
 ];
 
-export function Home({ articles = [] }: { articles?: ArticleSummary[] }) {
-  const homeArticles: HomeArticle[] = articles.length ? articles : starterArticles;
+export function Home({ articles = null }: { articles?: ArticleSummary[] | null }) {
+  const homeArticles: HomeArticle[] = articles === null ? starterArticles : articles;
   const featured = homeArticles.find((article) => article.pinned) ?? homeArticles[0];
   const latestArticles = featured
     ? homeArticles.filter((article) => article.id !== featured.id).slice(0, 3)

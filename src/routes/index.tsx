@@ -9,5 +9,5 @@ export const Route = createFileRoute("/")({
 
 function HomeRoute() {
   const data = Route.useLoaderData();
-  return <Home articles={data?.items ?? []} />;
+  return <Home articles={data ? data.items : null} />;
 }

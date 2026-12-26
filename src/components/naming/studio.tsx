@@ -33,7 +33,8 @@ const EL_TEXT: Record<El, string> = {
 };
 
 const YEARS: number[] = [];
-for (let y = 2026; y >= 1940; y--) YEARS.push(y);
+const MAX_YEAR = new Date().getFullYear() + 1;
+for (let y = MAX_YEAR; y >= 1940; y--) YEARS.push(y);
 
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -316,6 +317,21 @@ function NameCard({
   onOpen: () => void;
   onSave: () => void;
 }) {
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+  }, []);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard?.writeText(idea.full);
+      setCopied(true);
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // 剪贴板权限不可用时静默忽略
+    }
+  };
   const scoreItems = [
     [idea.kind === "baby" ? "命局" : "行业", idea.scoreBreakdown.bazi, 30],
     ["音律", idea.scoreBreakdown.tone, 18],
@@ -414,11 +430,9 @@ function NameCard({
             <button
               type="button"
               className="min-h-11 flex-1 rounded-sm border border-line bg-paper text-ink"
-              onClick={() => {
-                void navigator.clipboard?.writeText(idea.full);
-              }}
+              onClick={() => void handleCopy()}
             >
-              复制
+              {copied ? "已复制" : "复制"}
             </button>
           </div>
         </div>
@@ -458,6 +472,15 @@ function BirthFields({
   setGender: (v: Gender) => void;
   setLongitude: (v: string) => void;
 }) {
+  const maxDays =
+    year && month
+      ? new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()
+      : 31;
+  const clampDay = (nextYear: string, nextMonth: string) => {
+    if (!day || !nextYear || !nextMonth) return;
+    const limit = new Date(Date.UTC(Number(nextYear), Number(nextMonth), 0)).getUTCDate();
+    if (Number(day) > limit) setDay(String(limit));
+  };
   return (
     <div className="space-y-4">
       <div className="flex gap-2">
@@ -472,7 +495,10 @@ function BirthFields({
         <select
           className={control}
           value={year}
-          onChange={(e) => setYear(e.target.value)}
+          onChange={(e) => {
+            setYear(e.target.value);
+            clampDay(e.target.value, month);
+          }}
           aria-label="年"
         >
           <option value="">年</option>
@@ -485,7 +511,10 @@ function BirthFields({
         <select
           className={control}
           value={month}
-          onChange={(e) => setMonth(e.target.value)}
+          onChange={(e) => {
+            setMonth(e.target.value);
+            clampDay(year, e.target.value);
+          }}
           aria-label="月"
         >
           <option value="">月</option>
@@ -502,7 +531,7 @@ function BirthFields({
           aria-label="日"
         >
           <option value="">日</option>
-          {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+          {Array.from({ length: maxDays }, (_, i) => i + 1).map((d) => (
             <option key={d} value={d}>
               {d} 日
             </option>
@@ -905,6 +934,11 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
           className="hidden sm:flex"
         />
       </header>
+      <SiteNav
+        active={tab === "chart" ? "八字" : "取名"}
+        omit={["取名", "八字"]}
+        className="mt-3 sm:hidden"
+      />
       <p className="mt-5 max-w-xl text-sm leading-relaxed text-ink-soft">
         先看四柱，再衡字。喜用、音律、字义与《康熙字典》笔画放在同一张纸上。这是传统取名的参照，不是命运的结论。
       </p>
@@ -1167,7 +1201,7 @@ export function Studio({ initialTab }: { initialTab?: "chart" } = {}) {
             ))}
             {aiRequest ? (
               <AiInsightPanel
-                key={aiRequest.candidates.map((candidate) => candidate.full).join("|")}
+                key={`${mode}|${mode === "baby" ? style : brandStyle}|${activeOut?.diagnosis ?? ""}|${aiRequest.candidates.map((candidate) => candidate.full).join("|")}`}
                 request={aiRequest}
               />
             ) : null}

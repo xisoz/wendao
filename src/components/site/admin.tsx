@@ -24,16 +24,20 @@ function useApi(csrf: string | null): Api {
 async function resizeImage(file: File, max = 1600): Promise<Blob> {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("只支持 JPG、PNG、WebP 图片");
   const bmp = await createImageBitmap(file);
-  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bmp.width * scale);
-  canvas.height = Math.round(bmp.height * scale);
-  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
-  const enc = (type: string) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.85));
-  const blob = (await enc("image/webp")) ?? (await enc("image/jpeg"));
-  if (!blob) throw new Error("图片处理失败");
-  if (blob.size > 5 * 1024 * 1024) throw new Error("压缩后仍超过 5MB");
-  return blob;
+  try {
+    const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const enc = (type: string) => new Promise<Blob | null>((r) => canvas.toBlob(r, type, 0.85));
+    const blob = (await enc("image/webp")) ?? (await enc("image/jpeg"));
+    if (!blob) throw new Error("图片处理失败");
+    if (blob.size > 5 * 1024 * 1024) throw new Error("压缩后仍超过 5MB");
+    return blob;
+  } finally {
+    bmp.close();
+  }
 }
 
 async function upload(api: Api, file: File): Promise<string> {

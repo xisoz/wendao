@@ -5,7 +5,7 @@ import {
   type AiNarrative,
 } from "@/lib/ai/contracts";
 import { buildLocalNarrative } from "@/lib/ai/fallback";
-import { generateAiNarrative, getProviderIdentity } from "@/lib/ai/provider.server";
+import { generateAiNarrative, getProviderIdentity, readRuntimeSetting } from "@/lib/ai/provider.server";
 import {
   getCachedNarrative,
   narrativeCacheKey,
@@ -14,6 +14,34 @@ import {
 } from "@/lib/ai/runtime.server";
 
 const MAX_BODY_BYTES = 32_000;
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
+}
 
 function jsonError(message: string, status: number) {
   return Response.json({ error: message }, { status, headers: { "cache-control": "no-store" } });
@@ -50,7 +78,9 @@ export const Route = createFileRoute("/api/ai/explain")({
 
         let raw: unknown;
         try {
-          raw = await request.json();
+          const text = await readBoundedText(request, MAX_BODY_BYTES);
+          if (text === null) return jsonError("请求内容过大。", 413);
+          raw = JSON.parse(text);
         } catch {
           return jsonError("无法读取请求内容。", 400);
         }
@@ -60,7 +90,9 @@ export const Route = createFileRoute("/api/ai/explain")({
         const input = parsed.data;
         const fallback = buildLocalNarrative(input);
         const requestHost = new URL(request.url).hostname;
-        const isLocalPreview = requestHost === "127.0.0.1" || requestHost === "localhost";
+        const isLocalPreview =
+          (requestHost === "127.0.0.1" || requestHost === "localhost") &&
+          readRuntimeSetting("AI_PROVIDER") !== "openai-compatible";
         const identity = isLocalPreview
           ? ({ available: false, provider: "local", model: null } as const)
           : getProviderIdentity();

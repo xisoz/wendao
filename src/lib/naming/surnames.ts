@@ -1,6 +1,6 @@
-import { lookup } from "./lexicon";
-import { toneMark } from "./pinyin";
-import type { El, SurnameInfo, Tone } from "./types";
+import { lookup } from "./lexicon.ts";
+import { toneMark } from "./pinyin.ts";
+import type { El, SurnameInfo, Tone } from "./types.ts";
 
 const COMPOUNDS = [
   "欧阳", "太史", "端木", "上官", "司马", "东方", "独孤", "南宫", "万俟", "闻人", "夏侯", "诸葛",
@@ -68,7 +68,7 @@ export function parseSurname(raw: string): SurnameInfo | { error: string } {
   for (const ch of chars) {
     const g = lookup(ch);
     const over = SURNAME_PY[ch];
-    if (!g && !over) missing.push(ch);
+    if (!g) missing.push(ch);
     strokes.push(g?.st ?? 0);
     pys.push(over ? { py: over[0], tone: over[1] } : { py: g?.py ?? "", tone: g?.tone ?? 1 });
     if (g) els.push(g.el);

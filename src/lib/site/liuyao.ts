@@ -92,7 +92,11 @@ export function castLiuyao(question: string, { now = Date.now(), rng, sums }: { 
   const lunar = Solar.fromYmdHms(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), 0).getLunar();
   const day: string = lunar.getDayInGanZhiExact(), month: string = lunar.getMonthInGanZhiExact(), xk: string = lunar.getDayXunKongExact();
   const st = SHEN_START[day[0]];
-  const q = String(question ?? "").replace(/六爻|起卦|摇卦|占卜|算一卦|问|[:：]/g, "").trim().slice(0, 30);
+  const q = String(question ?? "")
+    .trim()
+    .replace(/^(?:六爻|起卦|摇卦|占卜|算一卦|请?问|[:：\s])+/g, "")
+    .trim()
+    .slice(0, 30);
   const rows: YaoRow[] = [];
   for (let i = 5; i >= 0; i--) {
     const y = a.yao[i], c = a.changed?.yao[i], shen = SHEN[(st + i) % 6];

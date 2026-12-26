@@ -1,6 +1,6 @@
 // 图片上传校验：按文件头判断真实类型（不信任扩展名 / Content-Type），限制大小，随机文件名。
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
@@ -49,5 +49,19 @@ export async function readUpload(name: string, dir = uploadDir()) {
     return { buf, mime: MIME[name.split(".").pop() as ImageExt] };
   } catch {
     return null;
+  }
+}
+
+/** 删除本站上传目录内的图片；忽略不存在的文件。 */
+export async function deleteUpload(url: string | null | undefined, dir = uploadDir()): Promise<void> {
+  if (!url) return;
+  const name = url.startsWith("/uploads/") ? url.slice("/uploads/".length) : url;
+  if (!UPLOAD_NAME_RE.test(name)) return;
+  try {
+    await unlink(path.join(dir, name));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      throw err;
+    }
   }
 }

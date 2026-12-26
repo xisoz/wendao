@@ -1,6 +1,9 @@
 import { env } from "cloudflare:workers";
+import { clientKey, sha256Hex } from "./client-key.ts";
 import { AiNarrativeSchema, type AiNarrative } from "./contracts.ts";
 import { getAiRuntimeLimits } from "./provider.server.ts";
+
+export { clientKey };
 
 export type CachedNarrative = {
   narrative: AiNarrative;
@@ -12,14 +15,8 @@ type MemoryCacheEntry = CachedNarrative & { expiresAt: number };
 const memoryCache = new Map<string, MemoryCacheEntry>();
 const rateBuckets = new Map<string, { day: string; count: number }>();
 
-async function sha256(text: string) {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export async function narrativeCacheKey(input: unknown, provider: string, model: string | null) {
-  return sha256(JSON.stringify({ version: 1, provider, model, input }));
+  return sha256Hex(JSON.stringify({ version: 1, provider, model, input }));
 }
 
 function cloudflareCache(): Cache | null {
@@ -82,14 +79,6 @@ export async function putCachedNarrative(key: string, value: CachedNarrative) {
   }
 }
 
-async function clientKey(request: Request) {
-  const forwarded =
-    request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for");
-  const ip = forwarded?.split(",")[0]?.trim() || "unknown";
-  const agent = request.headers.get("user-agent")?.slice(0, 160) || "unknown";
-  return sha256(`${ip}|${agent}`);
-}
-
 export async function takeRateLimit(request: Request) {
   const { dailyLimit } = getAiRuntimeLimits();
   const key = await clientKey(request);
@@ -110,6 +99,12 @@ export async function takeRateLimit(request: Request) {
   if (rateBuckets.size > 2_000) {
     for (const [bucketKey, bucket] of rateBuckets) {
       if (bucket.day !== day) rateBuckets.delete(bucketKey);
+    }
+    if (rateBuckets.size > 2_000) {
+      for (const bucketKey of rateBuckets.keys()) {
+        rateBuckets.delete(bucketKey);
+        if (rateBuckets.size <= 1_500) break;
+      }
     }
   }
   return { allowed: true, remaining: dailyLimit - count - 1, limit: dailyLimit };
