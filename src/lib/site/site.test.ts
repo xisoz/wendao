@@ -84,7 +84,7 @@ describe("Markdown 净化（XSS）", () => {
     assert.ok(!mdToHtml('[a](https://x.com/"onmouseover=1)').includes("onmouseover=1\""));
     assert.ok(!mdToHtml("![a](https://evil.com/x.png)").includes("<img"));
     assert.match(mdToHtml("![封面](/uploads/0123456789abcdef01234567.png)"), /<img src="\/uploads\/0123456789abcdef01234567.png" alt="封面"/);
-    assert.match(mdToHtml("[问道](https://example.com)"), /rel="noopener nofollow"/);
+    assert.match(mdToHtml("[问道](https://example.com)"), /rel="noopener noreferrer nofollow"/);
     assert.equal(safeUrl("data:text/html,x"), null);
   });
   it("结构：标题、列表、表格、引用", () => {
@@ -338,6 +338,94 @@ describe("后台鉴权与文章 CRUD", () => {
   });
   it("fallbackArticleList 从全量文章汇总分类（筛选不隐藏其他分类）", () => {
     const src = readFileSync(path.resolve(import.meta.dirname, "./fallback-articles.ts"), "utf8");
-    assert.match(src, /fallbackArticles\.reduce\(\(counts, article\)/);
+    assert.match(src, /const catStats = new Map/);
+  });
+  it("Markdown 解析器处理异常标题、表格与嵌套格式不死循环", () => {
+    for (const input of ["#", "##", "#### 四级标题", "#标签", "正文\n#### 尾标题"]) {
+      const html = mdToHtml(input);
+      assert.ok(typeof html === "string" && html.length > 0);
+    }
+    assert.match(mdToHtml("#### 四级标题"), /<h4>四级标题<\/h4>/);
+    assert.match(mdToHtml("| a | b\n|---|---\n| 1 | 2"), /<td>2<\/td>/);
+    assert.match(mdToHtml("| a | b |\n| 1 | 2 |"), /<td>1<\/td>/);
+    assert.ok(!mdToHtml("a `b` **c**").includes("\uE000"));
+    const nested = mdToHtml("[![封面](/uploads/0123456789abcdef01234567.png)](https://example.com)");
+    assert.ok(!nested.includes("\uE000"));
+    assert.match(nested, /rel="noopener noreferrer nofollow"/);
+    assert.equal(safeUrl("https://example.com/\x00evil"), null);
+  });
+  it("sameOrigin 拒绝伪造 x-forwarded-host 和 cross-site 请求", () => {
+    const spoofed = new Request(H + "/api/admin/articles", {
+      method: "POST",
+      headers: {
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+      },
+    });
+    assert.equal(sameOrigin(spoofed), false);
+    const crossFetch = new Request(H + "/api/admin/articles", {
+      method: "POST",
+      headers: { "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(sameOrigin(crossFetch), false);
+  });
+  it("后台接口校验登录 Content-Type、越界 ID、数据库故障与正文图片清理", async () => {
+    const textLogin = await handleAdmin(
+      new Request(H + "/api/admin/login", {
+        method: "POST",
+        headers: { host: "site.test", "content-type": "text/plain" },
+        body: JSON.stringify({ password: "correct horse battery" }),
+      }),
+      deps(),
+    );
+    assert.equal(textLogin.status, 415);
+
+    const { cookie, csrf } = await login();
+    const hugeId = await handleAdmin(req("/api/admin/articles/999999999999999", { cookie }), deps());
+    assert.equal(hugeId.status, 404);
+
+    const brokenDb = await handleAdmin(req("/api/admin/articles", { cookie }), {
+      getSql: async () => {
+        throw new Error("db down");
+      },
+      limiter: new RateLimiter(),
+      uploadDir: upDir,
+    });
+    assert.equal(brokenDb.status, 503);
+
+    const fd = new FormData();
+    fd.append("file", new Blob([new Uint8Array(PNG)]), "body.png");
+    const upRes = await handleAdmin(
+      new Request(H + "/api/admin/upload", {
+        method: "POST",
+        body: fd,
+        headers: { host: "site.test", cookie, "x-csrf-token": csrf },
+      }),
+      deps(),
+    );
+    const { url } = (await upRes.json()) as { url: string };
+    const name = url.split("/").pop()!;
+    const created = (await (
+      await handleAdmin(
+        req("/api/admin/articles", {
+          method: "POST",
+          cookie,
+          csrf,
+          body: JSON.stringify({ title: "正文图", slug: "with-body-img", body: `![图](${url})` }),
+        }),
+        deps(),
+      )
+    ).json()) as { item: { id: number } };
+    assert.ok(await readUpload(name, upDir));
+    await handleAdmin(
+      req(`/api/admin/articles/${created.item.id}`, {
+        method: "PUT",
+        cookie,
+        csrf,
+        body: JSON.stringify({ title: "正文图", slug: "with-body-img", body: "已移除图片" }),
+      }),
+      deps(),
+    );
+    assert.equal(await readUpload(name, upDir), null);
   });
 });

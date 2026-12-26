@@ -30,6 +30,17 @@ export const AiCandidateSchema = z.object({
     )
     .min(1)
     .max(12),
+  citations: z
+    .array(
+      z.object({
+        source: z.string().trim().min(1).max(32),
+        chapter: z.string().trim().min(1).max(48),
+        quote: z.string().trim().min(2).max(120),
+      }),
+    )
+    .max(2)
+    .optional(),
+  warnings: z.array(z.string().trim().min(2).max(160)).max(5).optional(),
 });
 
 export const AiExplainRequestSchema = z.object({

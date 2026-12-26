@@ -171,7 +171,7 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
     : [];
 
   return (
-    <main className="landing-shell mx-auto min-h-screen max-w-6xl px-4 pb-12 pt-4 sm:px-6 lg:px-8">
+    <div className="landing-shell mx-auto min-h-screen max-w-6xl px-4 pb-12 pt-4 sm:px-6 lg:px-8">
       <header className="landing-header flex items-center justify-between gap-4">
         <Link
           to="/"
@@ -201,6 +201,7 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
       </header>
       <SiteNav className="mt-3 sm:hidden" />
 
+      <main>
       <section className="knowledge-home-hero mt-5 overflow-hidden rounded-[1.75rem]">
         <div className="knowledge-home-copy">
           <p className="landing-kicker">
@@ -231,6 +232,12 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
               有了问题，再去取名
             </Link>
           </div>
+          <p className="mt-4 text-xs text-muted">
+            已有备选名？{" "}
+            <Link to="/name" search={{ tab: "eval" }} className="text-cinnabar underline underline-offset-4">
+              去测名 PK 台横向对比 →
+            </Link>
+          </p>
           <div className="knowledge-home-index mt-9 grid grid-cols-2 gap-x-5 gap-y-3 text-xs sm:grid-cols-4">
             <span>八字 <b>四柱与节气</b></span>
             <span>取名 <b>音律与字义</b></span>
@@ -246,7 +253,7 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
             className="knowledge-feature-card"
           >
             <div className="knowledge-feature-cover">
-              <Cover src={featured.cover} category={featured.category} seed={featured.slug} />
+              <Cover src={featured.cover} category={featured.category} seed={featured.slug} priority />
             </div>
             <div className="knowledge-feature-copy">
               <div className="flex items-center justify-between gap-3 text-xs text-muted">
@@ -378,9 +385,6 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
                   <h3 className="example-name font-serif">{example.name}</h3>
                   <p className="mt-1 text-xs tracking-[0.12em] text-muted">{example.pinyin}</p>
                 </div>
-                <span className="example-arrow" aria-hidden="true">
-                  ↗
-                </span>
               </div>
               <p className="mt-5 text-base leading-7 text-ink">{example.meaning}</p>
               <p className="mt-2 text-sm leading-6 text-ink-soft">{example.note}</p>
@@ -443,14 +447,14 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
 
       <section className="landing-final-cta mt-20 flex flex-col gap-6 rounded-[1.5rem] p-6 sm:flex-row sm:items-end sm:justify-between sm:p-9">
         <div>
-          <p className="text-xs tracking-[0.18em] text-[#b0643f]">轮到你的名字了</p>
+          <p className="text-xs tracking-[0.18em] text-cinnabar">轮到你的名字了</p>
           <h2 className="mt-3 max-w-lg font-serif text-3xl leading-tight text-ink sm:text-4xl">
             带上姓氏、生辰或行业，开始认真取一个名字。
           </h2>
         </div>
         <Link
           to="/name"
-          className="inline-flex min-h-12 shrink-0 items-center justify-center rounded-full bg-ink px-6 text-sm text-paper-3 transition hover:bg-[#b0643f]"
+          className="inline-flex min-h-12 shrink-0 items-center justify-center rounded-full bg-ink px-6 text-sm text-paper-3 transition hover:bg-cinnabar"
         >
           进入取名工作台{" "}
           <span className="ml-3" aria-hidden="true">
@@ -459,10 +463,12 @@ export function Home({ articles = null }: { articles?: ArticleSummary[] | null }
         </Link>
       </section>
 
+      </main>
+
       <footer className="landing-footer mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5 text-xs text-muted">
         <span>问道 · 取名有据</span>
         <span>先听声音，再看字义。</span>
       </footer>
-    </main>
+    </div>
   );
 }

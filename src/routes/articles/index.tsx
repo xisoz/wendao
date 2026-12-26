@@ -13,7 +13,14 @@ export const Route = createFileRoute("/articles/")({
   }),
   loaderDeps: ({ search }) => search,
   loader: ({ deps }) => fetchArticleList({ data: { page: deps.page ?? 1, category: deps.cat } }),
-  head: () => ({ meta: [{ title: "文章 · 问道" }, { name: "description", content: "八字、五行、六爻、黄历与取名的入门文章。" }] }),
+  head: () => ({
+    meta: [
+      { title: "文章 · 问道" },
+      { name: "description", content: "八字、五行、六爻、黄历与取名的入门文章。" },
+      { property: "og:title", content: "文章 · 问道" },
+      { property: "og:description", content: "八字、五行、六爻、黄历与取名的入门文章。" },
+    ],
+  }),
   component: ArticleList,
 });
 

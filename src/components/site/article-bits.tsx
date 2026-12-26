@@ -38,12 +38,28 @@ export function coverStyle(seed: string) {
   return { tint, glyph, background: `${coverPattern(kind, tint, h >>> 16)}, var(--color-paper-2)` };
 }
 
-export function Cover({ src, category, seed = "" }: { src: string | null; category: string; seed?: string }) {
+export function Cover({
+  src,
+  category,
+  seed = "",
+  priority = false,
+}: {
+  src: string | null;
+  category: string;
+  seed?: string;
+  priority?: boolean;
+}) {
   const v = coverStyle(seed || category);
   return (
     <div className="article-cover">
       {src ? (
-        <img src={src} alt="" loading="lazy" />
+        <img
+          src={src}
+          alt=""
+          loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : undefined}
+          decoding="async"
+        />
       ) : (
         <div className="article-cover-fallback" aria-hidden="true" style={{ background: v.background, color: v.tint }}>
           <span className="article-cover-glyph">{v.glyph}</span>

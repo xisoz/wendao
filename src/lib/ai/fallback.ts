@@ -1,4 +1,4 @@
-import type { AiCandidate, AiExplainRequest, AiNarrative } from "./contracts.ts";
+import type { AiCandidate, AiExplainRequest, AiNarrative } from "./types.ts";
 
 const SCORE_PARTS = [
   ["命局或行业适配", "bazi", 30],
@@ -34,14 +34,24 @@ function itemFor(candidate: AiCandidate, request: AiExplainRequest): AiNarrative
     .map((char) => `${char.char}（${char.gloss}）`)
     .join("、");
 
+  const strengths: string[] = [
+    `${ranked[0].label}与${ranked[1].label}是这一名的主要优势。`,
+    `${charMeaning}，字义方向与“${request.context.style}”较一致。`,
+  ];
+  const primaryCite = candidate.citations?.[0];
+  if (primaryCite) {
+    strengths.push(`见于《${primaryCite.source}·${primaryCite.chapter}》“${primaryCite.quote}”，有真实文献可查。`);
+  }
+
+  const cautions: string[] = [];
+  if (candidate.warnings?.[0]) cautions.push(candidate.warnings[0]);
+  cautions.push(caution);
+
   return {
     name: candidate.full,
     verdict: verdict(candidate),
-    strengths: [
-      `${ranked[0].label}与${ranked[1].label}是这一名的主要优势。`,
-      `${charMeaning}，字义方向与“${request.context.style}”较一致。`,
-    ],
-    cautions: [caution],
+    strengths: strengths.slice(0, 3),
+    cautions: cautions.slice(0, 2),
     bestFor:
       request.kind === "baby"
         ? `偏好${request.context.style}气质，并重视长期称呼自然度的家庭。`

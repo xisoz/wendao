@@ -14,6 +14,7 @@ import { Route as AdminRouteImport } from './routes/admin'
 import { Route as HuangliRouteImport } from './routes/huangli'
 import { Route as LiuyaoRouteImport } from './routes/liuyao'
 import { Route as NameRouteImport } from './routes/name'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as ArticlesIndexRouteImport } from './routes/articles/index'
 import { Route as ArticlesSlugRouteImport } from './routes/articles/$slug'
 import { Route as UploadsNameRouteImport } from './routes/uploads/$name'
@@ -43,6 +44,11 @@ const LiuyaoRoute = LiuyaoRouteImport.update({
 const NameRoute = NameRouteImport.update({
   id: '/name',
   path: '/name',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ArticlesIndexRoute = ArticlesIndexRouteImport.update({
@@ -77,6 +83,7 @@ export interface FileRoutesByFullPath {
   '/huangli': typeof HuangliRoute
   '/liuyao': typeof LiuyaoRoute
   '/name': typeof NameRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/articles/$slug': typeof ArticlesSlugRoute
   '/uploads/$name': typeof UploadsNameRoute
   '/articles/': typeof ArticlesIndexRoute
@@ -89,6 +96,7 @@ export interface FileRoutesByTo {
   '/huangli': typeof HuangliRoute
   '/liuyao': typeof LiuyaoRoute
   '/name': typeof NameRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/articles/$slug': typeof ArticlesSlugRoute
   '/uploads/$name': typeof UploadsNameRoute
   '/articles': typeof ArticlesIndexRoute
@@ -102,6 +110,7 @@ export interface FileRoutesById {
   '/huangli': typeof HuangliRoute
   '/liuyao': typeof LiuyaoRoute
   '/name': typeof NameRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/articles/$slug': typeof ArticlesSlugRoute
   '/uploads/$name': typeof UploadsNameRoute
   '/articles/': typeof ArticlesIndexRoute
@@ -116,6 +125,7 @@ export interface FileRouteTypes {
     | '/huangli'
     | '/liuyao'
     | '/name'
+    | '/sitemap.xml'
     | '/articles/$slug'
     | '/uploads/$name'
     | '/articles/'
@@ -128,6 +138,7 @@ export interface FileRouteTypes {
     | '/huangli'
     | '/liuyao'
     | '/name'
+    | '/sitemap.xml'
     | '/articles/$slug'
     | '/uploads/$name'
     | '/articles'
@@ -140,6 +151,7 @@ export interface FileRouteTypes {
     | '/huangli'
     | '/liuyao'
     | '/name'
+    | '/sitemap.xml'
     | '/articles/$slug'
     | '/uploads/$name'
     | '/articles/'
@@ -153,6 +165,7 @@ export interface RootRouteChildren {
   HuangliRoute: typeof HuangliRoute
   LiuyaoRoute: typeof LiuyaoRoute
   NameRoute: typeof NameRoute
+  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   ArticlesSlugRoute: typeof ArticlesSlugRoute
   UploadsNameRoute: typeof UploadsNameRoute
   ArticlesIndexRoute: typeof ArticlesIndexRoute
@@ -195,6 +208,13 @@ declare module '@tanstack/react-router' {
       path: '/name'
       fullPath: '/name'
       preLoaderRoute: typeof NameRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/articles/': {
@@ -241,6 +261,7 @@ const rootRouteChildren: RootRouteChildren = {
   HuangliRoute: HuangliRoute,
   LiuyaoRoute: LiuyaoRoute,
   NameRoute: NameRoute,
+  SitemapDotxmlRoute: SitemapDotxmlRoute,
   ArticlesSlugRoute: ArticlesSlugRoute,
   UploadsNameRoute: UploadsNameRoute,
   ArticlesIndexRoute: ArticlesIndexRoute,
@@ -252,10 +273,11 @@ export const routeTree = rootRouteImport
   ._addFileTypes<FileRouteTypes>()
 
 import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
+import type { startInstance } from './start.ts'
 declare module '@tanstack/react-start' {
   interface Register {
     ssr: true
     router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }

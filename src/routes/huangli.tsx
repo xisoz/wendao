@@ -1,11 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Basis, Disclaimer, SiteShell } from "@/components/site/chrome";
-import { bjToday, huangli, parseYmd, shiftDay, ymd } from "@/lib/site/huangli";
+import { bjToday, parseYmd, shiftDay, ymd } from "@/lib/site/date";
+import { huangli } from "@/lib/site/huangli";
+
+const TITLE = "黄历 · 问道";
+const DESCRIPTION = "每日黄历：农历、干支、宜忌、冲煞、值神与彭祖百忌。";
+const MIN_DATE = "1901-01-01";
+const MAX_DATE = "2099-12-31";
 
 export const Route = createFileRoute("/huangli")({
-  validateSearch: (s: Record<string, unknown>): { d?: string } => (typeof s.d === "string" && parseYmd(s.d) ? { d: s.d } : {}),
-  head: () => ({ meta: [{ title: "黄历 · 问道" }, { name: "description", content: "每日黄历：农历、干支、宜忌、冲煞、值神与彭祖百忌。" }] }),
+  validateSearch: (s: Record<string, unknown>): { d?: string } =>
+    typeof s.d === "string" && parseYmd(s.d) ? { d: s.d } : {},
+  head: () => ({
+    meta: [
+      { title: TITLE },
+      { name: "description", content: DESCRIPTION },
+      { property: "og:title", content: TITLE },
+      { property: "og:description", content: DESCRIPTION },
+    ],
+  }),
   component: HuangliPage,
 });
 
@@ -32,10 +46,36 @@ function HuangliPage() {
         <h1 className="mt-3 font-serif text-3xl">黄历</h1>
       </section>
       <div className="mt-5 flex items-center gap-2">
-        <button type="button" className="wd-btn wd-btn-ghost px-3" onClick={() => go(shiftDay(date, -1))} aria-label="前一天">‹</button>
-        <input type="date" className="wd-input text-center" value={h.date} min="1901-01-01" max="2099-12-31"
-          onChange={(e) => { const p = parseYmd(e.target.value); if (p) go(p); }} aria-label="选择日期" />
-        <button type="button" className="wd-btn wd-btn-ghost px-3" onClick={() => go(shiftDay(date, 1))} aria-label="后一天">›</button>
+        <button
+          type="button"
+          className="wd-btn wd-btn-ghost shrink-0 px-3"
+          disabled={h.date <= MIN_DATE}
+          onClick={() => go(shiftDay(date, -1))}
+          aria-label="前一天"
+        >
+          ‹
+        </button>
+        <input
+          type="date"
+          className="wd-input min-w-0 flex-1 text-center"
+          value={h.date}
+          min={MIN_DATE}
+          max={MAX_DATE}
+          onChange={(e) => {
+            const p = parseYmd(e.target.value);
+            if (p) go(p);
+          }}
+          aria-label="选择日期"
+        />
+        <button
+          type="button"
+          className="wd-btn wd-btn-ghost shrink-0 px-3"
+          disabled={h.date >= MAX_DATE}
+          onClick={() => go(shiftDay(date, 1))}
+          aria-label="后一天"
+        >
+          ›
+        </button>
         <button type="button" className="wd-btn wd-btn-ghost shrink-0 px-3 text-sm" onClick={() => go(today)}>今天</button>
       </div>
 
@@ -65,8 +105,8 @@ function HuangliPage() {
           <Row k="冲煞">{h.chong}{"　"}{h.sha}</Row>
           <Row k="值神">{h.tianshen}{"　"}{h.zhixing}</Row>
           <Row k="星宿">{h.xiu}{"　"}纳音{h.nayin}</Row>
-          <Row k="吉神">{h.jishen.join("　")}</Row>
-          <Row k="凶煞">{h.xiongsha.join("　")}</Row>
+          <Row k="吉神">{h.jishen.join("　") || "—"}</Row>
+          <Row k="凶煞">{h.xiongsha.join("　") || "—"}</Row>
           <Row k="彭祖">{h.pengzu.join("；")}</Row>
         </dl>
       </section>

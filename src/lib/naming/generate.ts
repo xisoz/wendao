@@ -1,5 +1,6 @@
 import { INDUSTRIES, type StyleId } from "./catalog.ts";
 import { addElements, buildChart, lackElements, validDate } from "./bazi.ts";
+import { retrieveClassics } from "./classics.ts";
 import { NAME_POOL, lookup, lookupName } from "./lexicon.ts";
 import { brandNumber, buildWuge, generates, wugeScore } from "./numerology.ts";
 import { initialOf, openEnding, patternOf, toneMark } from "./pinyin.ts";
@@ -9,6 +10,78 @@ import type { Chart, El, Gender, Lexeme, NameIdea, ScoreBreakdown, SurnameInfo }
 const BAN = new Set("命弱吻呵呼叹告骨骚巫死病亡鬼偷骗恨毒惨坟尸凶祸巾帕布号".split(""));
 
 const BAD_SOUND = ["fanjian", "wangba", "shibai", "daomei", "sangxin", "choulou", "baichi"];
+const AWKWARD_SOUNDS = [
+  ...BAD_SOUND,
+  "duzi",
+  "shizhen",
+  "fantong",
+  "wuli",
+  "laishi",
+  "meiqian",
+  "siren",
+  "baishe",
+  "shabi",
+];
+
+function collectWarnings(
+  chars: Lexeme[],
+  fullPys: string[],
+  fullTones: number[],
+  missingChars: string[] = [],
+): string[] {
+  const warnings: string[] = [];
+  const joinedPy = fullPys.filter(Boolean).join("");
+  if (joinedPy && AWKWARD_SOUNDS.some((s) => joinedPy.includes(s))) {
+    warnings.push("连读拼音接近常见谐音词，建议大声多读几遍确认听感。");
+  }
+  if (fullTones.length >= 2 && new Set(fullTones).size === 1) {
+    warnings.push("全名声调相同，连读起伏偏平。");
+  }
+  let maxThirdRun = 0;
+  let run = 0;
+  for (const t of fullTones) {
+    if (t === 3) {
+      run += 1;
+      if (run > maxThirdRun) maxThirdRun = run;
+    } else {
+      run = 0;
+    }
+  }
+  if (maxThirdRun >= 3) {
+    warnings.push("连续出现多个上声（三声），快读时容易拗口。");
+  }
+  const initials = fullPys.map(initialOf).filter(Boolean);
+  if (initials.length >= 2 && initials.every((initial) => initial === initials[0])) {
+    warnings.push("声母相同，连读略显绕口。");
+  }
+  if (chars.some((c) => c.st >= 18)) {
+    warnings.push("包含康熙笔画偏多的字（18 画以上），日常手写或考试书写耗时稍高。");
+  }
+  if (chars.some((c) => RARE.has(c.c) || c.gloss.includes("宜慎"))) {
+    warnings.push("含偏生僻或需留意语境的字，建议结合日常使用场景复核。");
+  }
+  if (missingChars.length > 0) {
+    warnings.push(`「${missingChars.join("、")}」未收入常用起名字库，相关笔画与五行按常规略过。`);
+  }
+  return warnings;
+}
+
+export type EvaluateRequest = {
+  kind: "baby" | "company";
+  rawNames: string;
+  surname?: string;
+  style: StyleId;
+  industryId?: string;
+  birth?: {
+    year: number;
+    month: number;
+    day: number;
+    hour: number | null;
+    minute?: number | null;
+    longitude?: number | null;
+    gender: Gender;
+  } | null;
+};
 
 export type BabyRequest = {
   surname: string;
@@ -414,6 +487,13 @@ export function generateBaby(req: BabyRequest): NameResult {
     const meta = explainBaby(parsed, chars, yong, lack, manual, chart.hourKnown, req.style, wuge);
     const given = chars.map((c) => c.c).join("");
     const py = `${sp} ${chars.map((c) => toneMark(c.py, c.tone)).join(" ")}`.trim();
+    const citations = retrieveClassics({ chars: chars.map((c) => c.c), style: req.style, limit: 2 });
+    if (citations[0]) {
+      meta.basis.push(`典籍：见于《${citations[0].source}·${citations[0].chapter}》“${citations[0].quote}”`);
+    }
+    const fullPys = [...surnamePy, ...chars.map((c) => c.py)];
+    const fullTones = [...surnameTones, ...chars.map((c) => c.tone as number)];
+    const warnings = collectWarnings(chars, fullPys, fullTones);
     return {
       id: `${parsed.text}${given}`,
       full: `${parsed.text}${given}`,
@@ -430,6 +510,8 @@ export function generateBaby(req: BabyRequest): NameResult {
       fills: meta.fills,
       wuge,
       kind: "baby" as const,
+      citations,
+      warnings,
     };
   });
   const note = parsed.missing.length
@@ -478,7 +560,11 @@ export function generateCompany(req: CompanyRequest): NameResult {
   if (bag.length < 24) {
     bag = NAME_POOL.filter((p) => !BAN.has(p.c) && !avoid.has(p.c) && p.gloss.length >= 4);
   }
-  bag.sort((a, b) => elFit(b.el, yong, xi) - elFit(a.el, yong, xi));
+  bag.sort(
+    (a, b) =>
+      elFit(b.el, yong, xi) + styleFit(b.tags, req.style) -
+      (elFit(a.el, yong, xi) + styleFit(a.tags, req.style)),
+  );
   bag = bag.slice(0, 40);
   if (fixed && !bag.some((p) => p.c === fixed.c)) bag = [fixed, ...bag];
 
@@ -607,6 +693,15 @@ export function generateCompany(req: CompanyRequest): NameResult {
       kind: "company",
     });
     if (!chart) meta.basis.unshift(`行业：${industry.name}常取${industry.els.join("、")}。${industry.note}`);
+    const citations = retrieveClassics({ chars: chars.map((c) => c.c), style: req.style, limit: 2 });
+    if (citations[0]) {
+      meta.basis.push(`典籍：见于《${citations[0].source}·${citations[0].chapter}》“${citations[0].quote}”`);
+    }
+    const warnings = collectWarnings(
+      chars,
+      chars.map((c) => c.py),
+      chars.map((c) => c.tone as number),
+    );
     return {
       id: full,
       full,
@@ -623,6 +718,8 @@ export function generateCompany(req: CompanyRequest): NameResult {
       fills: meta.fills,
       wuge: null,
       kind: "company" as const,
+      citations,
+      warnings,
     };
   });
   const diagnosis = chart
@@ -632,4 +729,264 @@ export function generateCompany(req: CompanyRequest): NameResult {
     : `${industry.name}常取${industry.els.join("、")}。${industry.note}`;
   if (!ideas.length) return { ideas, chart, yong, page: 0, pages: 0, diagnosis, error: "这个行业和限制下没有合适字号。换个气质，或去掉指定字。" };
   return { ideas, chart, yong, page, pages, diagnosis, note: chart ? "已按创办人所缺来补字，行业五行写在依据里。" : industry.note };
+}
+
+function evalChar(ch: string, missingChars: string[]): Lexeme {
+  const named = lookupName(ch);
+  if (named) return named;
+  const g = lookup(ch);
+  if (g) return { ...g, g: "n", use: "皆", tags: [], gloss: "字库著录其音、部首与康熙笔画" };
+  missingChars.push(ch);
+  return {
+    c: ch,
+    py: "",
+    tone: 1,
+    el: "土",
+    st: 0,
+    rad: "—",
+    trad: ch,
+    g: "n",
+    use: "皆",
+    tags: [],
+    gloss: "暂未收录于字库，仅作基础展示",
+  };
+}
+
+/** 评测并横向对比用户自拟的 1–5 个名字（新生儿或公司字号）。 */
+export function evaluateNames(req: EvaluateRequest): NameResult {
+  const rawTokens = req.rawNames
+    .split(/[\n,，、;；\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && /\p{Script=Han}/u.test(s));
+  const uniqueTokens = Array.from(new Set(rawTokens)).slice(0, 5);
+  if (uniqueTokens.length === 0) {
+    return {
+      ideas: [],
+      chart: null,
+      error: "请输入 1 到 5 个中文名字（可用换行、顿号或空格隔开）。",
+      yong: [],
+      page: 0,
+      pages: 0,
+    };
+  }
+
+  let chart: Chart | null = null;
+  if (req.birth) {
+    if (!validDate(req.birth.year, req.birth.month, req.birth.day)) {
+      return {
+        ideas: [],
+        chart: null,
+        error: "公历日期不存在，请检查月和日。",
+        yong: [],
+        page: 0,
+        pages: 0,
+      };
+    }
+    chart = buildChart(req.birth);
+  }
+
+  const industry = INDUSTRIES.find((i) => i.id === req.industryId) ?? INDUSTRIES[0];
+  const explicitSurname = (req.surname ?? "").trim();
+  const explicitHan = [...explicitSurname].filter((ch) => /\p{Script=Han}/u.test(ch)).join("");
+  const ideas: NameIdea[] = [];
+  const baseLack = chart ? chart.lack : [];
+  const baseYong = chart
+    ? baseLack.length
+      ? baseLack
+      : chart.yong
+    : req.kind === "company"
+      ? industry.els
+      : [];
+
+  for (const token of uniqueTokens) {
+    const han = [...token].filter((ch) => /\p{Script=Han}/u.test(ch));
+    if (han.length < 1 || han.length > 8) continue;
+
+    if (req.kind === "baby") {
+      let surnameText = explicitHan;
+      let givenChars: string[] = han;
+
+      if (surnameText) {
+        if (han.join("").startsWith(surnameText) && han.length > surnameText.length) {
+          givenChars = han.slice(surnameText.length);
+        }
+      } else if (han.length >= 2) {
+        const tryTwo = han.length >= 3 ? parseSurname(han.slice(0, 2).join("")) : { error: "skip" };
+        if (!("error" in tryTwo) && tryTwo.els.length > 0 && han.length >= 3 && ["欧阳", "司马", "上官", "诸葛", "皇甫", "夏侯", "公孙", "慕容", "宇文", "尉迟", "长孙", "端木", "南宫", "东方", "西门", "独孤", "百里"].includes(han.slice(0, 2).join(""))) {
+          surnameText = han.slice(0, 2).join("");
+          givenChars = han.slice(2);
+        } else {
+          surnameText = han[0];
+          givenChars = han.slice(1);
+        }
+      } else {
+        continue;
+      }
+      if (givenChars.length === 0) continue;
+
+      const parsed = parseSurname(surnameText);
+      const surnameInfo: SurnameInfo =
+        "error" in parsed
+          ? { text: surnameText, chars: [...surnameText], strokes: [], pys: [], els: [], missing: [...surnameText] }
+          : parsed;
+      const missingChars: string[] = [];
+      const chars = givenChars.map((ch) => evalChar(ch, missingChars));
+      const knownStrokes = chars.every((c) => c.st > 0) && surnameInfo.strokes.length > 0;
+      const wuge = knownStrokes ? buildWuge(surnameInfo.strokes, chars.map((c) => c.st)) : null;
+
+      const combinedLack = chart ? lackElements(addElements(chart.counts, surnameInfo.els)) : [];
+      const yong = chart ? (combinedLack.length ? combinedLack : chart.yong) : [];
+      const xi = chart ? chart.yong.filter((e) => !yong.includes(e)) : [];
+
+      const fullPys = [...surnameInfo.pys.map((p) => p.py), ...chars.map((c) => c.py)];
+      const fullTones = [
+        ...surnameInfo.pys.map((p) => p.tone as number),
+        ...chars.map((c) => c.tone as number),
+      ];
+      const pattern = patternOf(fullTones);
+      const breakdown = scoreName({
+        chars,
+        yong: yong.length ? yong : ["木", "火", "土", "金", "水"],
+        xi,
+        lack: combinedLack,
+        tones: fullTones,
+        pys: fullPys,
+        style: req.style,
+        wuge,
+        brand: null,
+        kind: "baby",
+      });
+      // 无生辰时，命局分按中性参照计算并明示，避免误导
+      const adjustedBreakdown: ScoreBreakdown = chart
+        ? breakdown
+        : (() => {
+            const bazi = 18;
+            const total = bazi + breakdown.tone + breakdown.meaning + breakdown.style + breakdown.numerology + breakdown.usability;
+            return { ...breakdown, bazi, total };
+          })();
+      const meta = brief({
+        chars,
+        lack: combinedLack,
+        yong,
+        manual: !chart,
+        pattern,
+        wuge,
+        brandTitle: null,
+        surname: surnameInfo,
+        hourKnown: !!chart?.hourKnown,
+        kind: "baby",
+      });
+      if (!chart) {
+        meta.basis[0] = "五行：未填生辰，命局分按中性参照（18/30）计；补上生日可查看四柱合衡。";
+      }
+      const citations = retrieveClassics({ chars: chars.map((c) => c.c), style: req.style, limit: 2 });
+      if (citations[0]) {
+        meta.basis.push(`典籍：见于《${citations[0].source}·${citations[0].chapter}》“${citations[0].quote}”`);
+      }
+      const warnings = collectWarnings(chars, fullPys, fullTones, missingChars);
+      const sp = surnamePinyin(surnameInfo);
+      const given = chars.map((c) => c.c).join("");
+      const py = `${sp} ${chars.map((c) => (c.py ? toneMark(c.py, c.tone) : c.c)).join(" ")}`.trim();
+
+      ideas.push({
+        id: `eval-baby-${surnameText}${given}`,
+        full: `${surnameText}${given}`,
+        given,
+        pinyin: py,
+        score: adjustedBreakdown.total,
+        scoreBreakdown: adjustedBreakdown,
+        chars,
+        pattern,
+        reasons: meta.reasons,
+        meaning: meta.meaning,
+        basis: meta.basis,
+        note: meta.note,
+        fills: meta.fills,
+        wuge,
+        kind: "baby",
+        citations,
+        warnings,
+      });
+    } else {
+      const missingChars: string[] = [];
+      const chars = han.map((ch) => evalChar(ch, missingChars));
+      const pys = chars.map((c) => c.py);
+      const tones = chars.map((c) => c.tone as number);
+      const brand = chars.every((c) => c.st > 0) ? brandNumber(chars.map((c) => c.st)) : null;
+      const lack = chart ? chart.lack : [];
+      const yong = chart ? (lack.length ? lack : chart.yong) : industry.els;
+      const xi = chart ? chart.yong.filter((e) => !yong.includes(e)) : industry.els.filter((e) => !yong.includes(e));
+      const breakdown = scoreName({
+        chars,
+        yong,
+        xi,
+        lack,
+        tones,
+        pys,
+        style: req.style,
+        wuge: null,
+        brand,
+        kind: "company",
+      });
+      const pattern = patternOf(tones);
+      const meta = brief({
+        chars,
+        lack,
+        yong,
+        manual: false,
+        pattern,
+        wuge: null,
+        brandTitle: brand ? `${brand.reduced} ${brand.level} · ${brand.title}` : null,
+        surname: null,
+        hourKnown: !!chart,
+        kind: "company",
+      });
+      if (!chart) meta.basis.unshift(`行业：${industry.name}常取${industry.els.join("、")}。${industry.note}`);
+      const citations = retrieveClassics({ chars: chars.map((c) => c.c), style: req.style, limit: 2 });
+      if (citations[0]) {
+        meta.basis.push(`典籍：见于《${citations[0].source}·${citations[0].chapter}》“${citations[0].quote}”`);
+      }
+      const warnings = collectWarnings(chars, pys, tones, missingChars);
+      const given = chars.map((c) => c.c).join("");
+      ideas.push({
+        id: `eval-company-${given}`,
+        full: given,
+        given,
+        pinyin: chars.map((c) => (c.py ? toneMark(c.py, c.tone) : c.c)).join(" "),
+        score: breakdown.total,
+        scoreBreakdown: breakdown,
+        chars,
+        pattern,
+        reasons: meta.reasons,
+        meaning: meta.meaning,
+        basis: meta.basis,
+        note: meta.note,
+        fills: meta.fills,
+        wuge: null,
+        kind: "company",
+        citations,
+        warnings,
+      });
+    }
+  }
+
+  ideas.sort((a, b) => b.score - a.score);
+  if (ideas.length === 0) {
+    return {
+      ideas: [],
+      chart,
+      error: req.kind === "baby" ? "请填写带姓氏的完整名字（至少 2 个汉字），或在上方单独填写姓氏。" : "请输入有效的中文品牌字号（1–8 个汉字）。",
+      yong: baseYong,
+      page: 0,
+      pages: 0,
+    };
+  }
+  const diagnosis = chart
+    ? chart.lack.length
+      ? `已结合生辰八字评测（四柱偏缺${chart.lack.join("、")}），按综合衡分由高到低排列。`
+      : "已结合生辰八字评测（四柱五行较齐），按综合衡分由高到低排列。"
+    : req.kind === "baby"
+      ? "未填生辰，命局分按中性参照计；重点比较音律、字义、康熙笔画与典籍出处。"
+      : `按${industry.name}常用五行与音律字义横向评测，分数仅作取舍参照。`;
+  return { ideas, chart, yong: baseYong, diagnosis, page: 0, pages: 1 };
 }

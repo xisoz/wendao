@@ -90,7 +90,7 @@ export async function takeRateLimit(request: Request) {
       // Keep the local daily guard active if the platform binding is unavailable.
     }
   }
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
   const current = rateBuckets.get(key);
   const count = current?.day === day ? current.count : 0;
   if (count >= dailyLimit) return { allowed: false, remaining: 0, limit: dailyLimit };
