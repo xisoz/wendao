@@ -24,5 +24,10 @@ export function loadSaved(): SavedName[] {
 }
 
 export function writeSaved(list: SavedName[]) {
-  localStorage.setItem(KEY, JSON.stringify(list.slice(0, 40)));
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(list.slice(0, 40)));
+  } catch {
+    // 隐私模式或存储空间已满时静默忽略，避免崩溃
+  }
 }

@@ -1,10 +1,10 @@
-import { INDUSTRIES, type StyleId } from "./catalog";
-import { addElements, buildChart, lackElements } from "./bazi";
-import { NAME_POOL, lookup, lookupName } from "./lexicon";
-import { brandNumber, buildWuge, generates, wugeScore } from "./numerology";
-import { initialOf, openEnding, patternOf, toneMark } from "./pinyin";
-import { parseSurname, surnamePinyin } from "./surnames";
-import type { Chart, El, Gender, Lexeme, NameIdea, ScoreBreakdown, SurnameInfo } from "./types";
+import { INDUSTRIES, type StyleId } from "./catalog.ts";
+import { addElements, buildChart, lackElements, validDate } from "./bazi.ts";
+import { NAME_POOL, lookup, lookupName } from "./lexicon.ts";
+import { brandNumber, buildWuge, generates, wugeScore } from "./numerology.ts";
+import { initialOf, openEnding, patternOf, toneMark } from "./pinyin.ts";
+import { parseSurname, surnamePinyin } from "./surnames.ts";
+import type { Chart, El, Gender, Lexeme, NameIdea, ScoreBreakdown, SurnameInfo } from "./types.ts";
 
 const BAN = new Set("命弱吻呵呼叹告骨骚巫死病亡鬼偷骗恨毒惨坟尸凶祸巾帕布号".split(""));
 
@@ -118,7 +118,7 @@ function elementWeight(el: El, yong: El[], xi: El[]): number {
 
 function baziScore(chars: Lexeme[], yong: El[], xi: El[], lack: El[]): number {
   const average = chars.reduce((sum, c) => sum + elementWeight(c.el, yong, xi), 0) / chars.length;
-  let score = average * 24;
+  let score = average * 26;
   if (lack.length && chars.some((c) => lack.includes(c.el))) score += 2;
   if (yong.length > 1 && chars.every((c) => yong.includes(c.el) || xi.includes(c.el))) score += 2;
   if (chars.length >= 2 && new Set(chars.map((c) => c.el)).size === 1) score -= 2;
@@ -127,7 +127,7 @@ function baziScore(chars: Lexeme[], yong: El[], xi: El[], lack: El[]): number {
 
 function toneScore(tones: number[], pys: string[]): number {
   const base = toneFit(tones);
-  let score = base > 0 ? (base / 16) * 14 : 0;
+  let score = base > 0 ? (base / 16) * 16 : 0;
   if (base > 0 && openEnding(pys[pys.length - 1] ?? "")) score += 2;
   const initials = pys.map(initialOf).filter(Boolean);
   if (initials.length >= 2 && initials.every((initial) => initial === initials[0])) score -= 4;
@@ -135,18 +135,22 @@ function toneScore(tones: number[], pys: string[]): number {
 }
 
 function meaningScore(chars: Lexeme[]): number {
-  let score = 8;
+  let score = 10;
+  let clean = true;
+  let longGloss = 0;
   for (const char of chars) {
-    if (RARE.has(char.c)) score -= 3;
-    if (char.gloss.includes("宜慎") || char.gloss.includes("稍")) score -= 3;
-    if (char.gloss.includes("字库著录")) score -= 2;
-    else if (char.gloss.length >= 8) score += 1;
+    if (RARE.has(char.c)) { score -= 3; clean = false; }
+    if (char.gloss.includes("宜慎") || char.gloss.includes("稍")) { score -= 3; clean = false; }
+    if (char.gloss.includes("字库著录")) { score -= 2; clean = false; }
+    else if (char.gloss.length >= 8) longGloss += 2;
   }
+  score += Math.min(4, longGloss);
   if (chars.length >= 2) {
     const shared = chars[0]?.tags.filter((tag) => chars[1]?.tags.includes(tag)) ?? [];
     if (shared.length) score += 2;
-    if (chars.every((char) => char.st >= 18)) score -= 2;
+    if (chars.every((char) => char.st >= 18)) { score -= 2; clean = false; }
   }
+  if (clean) score += 2;
   return clampScore(score, 0, 18);
 }
 
@@ -160,16 +164,16 @@ function numerologyScore(
   wuge: ReturnType<typeof buildWuge>,
   brand: ReturnType<typeof brandNumber>,
 ): number {
-  if (wuge) return clampScore(6 + wugeScore(wuge) * 0.16, 0, 11);
-  if (!brand) return 5;
-  if (brand.level === "大吉") return 10;
-  if (brand.level === "吉") return 7;
-  if (brand.level === "平") return 4;
-  return 1;
+  if (wuge) return clampScore(6 + wugeScore(wuge) * 0.2, 0, 12);
+  if (!brand) return 6;
+  if (brand.level === "大吉") return 12;
+  if (brand.level === "吉") return 9;
+  if (brand.level === "平") return 5;
+  return 2;
 }
 
 function usabilityScore(chars: Lexeme[], kind: "baby" | "company"): number {
-  let score = 8;
+  let score = 10;
   for (const char of chars) {
     if (RARE.has(char.c)) score -= 2;
     if (char.st >= 20) score -= 1;
@@ -336,6 +340,7 @@ export function generateBaby(req: BabyRequest): NameResult {
   const parsed = parseSurname(req.surname);
   if ("error" in parsed) return { ideas: [], chart: null, error: parsed.error, yong: [], page: 0, pages: 0 };
   if (!req.year || !req.month || !req.day) return { ideas: [], chart: null, error: "补上公历生日。", yong: [], page: 0, pages: 0 };
+  if (!validDate(req.year, req.month, req.day)) return { ideas: [], chart: null, error: "公历日期不存在，请检查月和日。", yong: [], page: 0, pages: 0 };
   const chart = buildChart({
     year: req.year,
     month: req.month,
@@ -522,6 +527,7 @@ export function generateCompany(req: CompanyRequest): NameResult {
     const lengthBag = bag.slice(0, poolSize);
     if (length === 2) {
       for (const a of lengthBag) for (const b of lengthBag) if (a.c !== b.c) consider([a, b]);
+      return;
     } else if (length === 3) {
       for (const a of lengthBag) {
         for (const b of lengthBag) {

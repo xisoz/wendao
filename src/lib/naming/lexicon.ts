@@ -1,6 +1,6 @@
-import { CHARS } from "./chars.gen";
-import { POOL } from "./pool.gen";
-import type { El, Glyph, Lexeme, Tone } from "./types";
+import { CHARS } from "./chars.gen.ts";
+import { POOL } from "./pool.gen.ts";
+import type { El, Glyph, Lexeme, Tone } from "./types.ts";
 
 const ELS = new Set<El>(["木", "火", "土", "金", "水"]);
 

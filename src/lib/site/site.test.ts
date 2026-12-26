@@ -7,7 +7,7 @@ import * as L from "./liuyao.ts";
 import { huangli, parseYmd } from "./huangli.ts";
 import { mdToHtml, safeUrl } from "./markdown.ts";
 import { MAX_UPLOAD_BYTES, readUpload, saveImage, sniff, validateImage } from "./upload.ts";
-import { createSession, RateLimiter, verifySession, checkPassword, sameOrigin } from "./admin-auth.ts";
+import { clientIp, createSession, RateLimiter, readCookie, revokeSession, verifySession, checkPassword, sameOrigin } from "./admin-auth.ts";
 import { handleAdmin } from "./admin-api.ts";
 import { listPublic, getPublicBySlug, cleanInput, ValidationError } from "./articles-repo.ts";
 import type { Sql } from "../db.ts";
@@ -242,5 +242,102 @@ describe("后台鉴权与文章 CRUD", () => {
     assert.throws(() => cleanInput({ title: "x", published_at: "not a date" }), ValidationError);
     assert.equal(cleanInput({ title: "x", slug: "Hello 世界 World!" }).slug, "hello-world");
     assert.ok(cleanInput({ title: "x", status: "published" }).published_at);
+  });
+  it("clientIp 优先信任 cf-connecting-ip，忽略伪造 x-forwarded-for", () => {
+    const r = new Request(H + "/api/admin/login", {
+      headers: {
+        "cf-connecting-ip": "203.0.113.5",
+        "x-real-ip": "198.51.100.1",
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+      },
+    });
+    assert.equal(clientIp(r), "203.0.113.5");
+  });
+  it("畸形百分号 Cookie 与 null JSON 请求体不触发 500", async () => {
+    const badCookieReq = new Request(H + "/api/admin/session", {
+      headers: { host: "site.test", cookie: "wd_admin=%E0%A4%A" },
+    });
+    assert.equal(readCookie(badCookieReq), undefined);
+    assert.equal((await handleAdmin(badCookieReq, deps())).status, 200);
+
+    const nullLogin = await handleAdmin(
+      req("/api/admin/login", { method: "POST", body: "null" }),
+      deps(),
+    );
+    assert.equal(nullLogin.status, 401);
+
+    const { cookie, csrf } = await login();
+    const nullCreate = await handleAdmin(
+      req("/api/admin/articles", { method: "POST", body: "null", cookie, csrf }),
+      deps(),
+    );
+    assert.equal(nullCreate.status, 400);
+  });
+  it("RateLimiter 超容量清理时保留活跃封禁 IP", () => {
+    const limiter = new RateLimiter(2, 60_000);
+    const t = Date.now();
+    limiter.fail("attacker", t);
+    limiter.fail("attacker", t);
+    assert.equal(limiter.blocked("attacker", t), true);
+    for (let i = 0; i < 10_005; i++) {
+      limiter.fail(`noise-${i}`, t);
+    }
+    assert.equal(limiter.blocked("attacker", t), true);
+  });
+  it("登出后旧会话令牌立即失效", async () => {
+    const { cookie, csrf } = await login();
+    const token = cookie.split("=").slice(1).join("=");
+    assert.ok(verifySession(token));
+    const res = await handleAdmin(
+      req("/api/admin/logout", { method: "POST", cookie, csrf }),
+      deps(),
+    );
+    assert.equal(res.status, 200);
+    assert.equal(verifySession(token), null);
+    revokeSession("malformed.token");
+    assert.equal((await handleAdmin(req("/api/admin/articles", { cookie }), deps())).status, 401);
+  });
+  it("删除文章时清理未被其他文章引用的上传封面", async () => {
+    const { cookie, csrf } = await login();
+    const fd = new FormData();
+    fd.append("file", new Blob([new Uint8Array(PNG)]), "cover.png");
+    const upRes = await handleAdmin(
+      new Request(H + "/api/admin/upload", {
+        method: "POST",
+        body: fd,
+        headers: { host: "site.test", cookie, "x-csrf-token": csrf },
+      }),
+      deps(),
+    );
+    const { url } = (await upRes.json()) as { url: string };
+    const name = url.split("/").pop()!;
+    assert.ok(await readUpload(name, upDir));
+
+    const createRes = await handleAdmin(
+      req("/api/admin/articles", {
+        method: "POST",
+        cookie,
+        csrf,
+        body: JSON.stringify({ title: "带封面", slug: "with-cover-del", cover: url }),
+      }),
+      deps(),
+    );
+    const created = (await createRes.json()) as { item: { id: number } };
+    const delRes = await handleAdmin(
+      req(`/api/admin/articles/${created.item.id}`, { method: "DELETE", cookie, csrf }),
+      deps(),
+    );
+    assert.equal(delRes.status, 200);
+    assert.equal(await readUpload(name, upDir), null);
+  });
+  it("六爻保留问题中间的“问”字，只去除开头引导词", () => {
+    const r = L.castLiuyao("请问：顾问工作怎么样", { sums: [7, 7, 7, 7, 7, 7], now: NOW });
+    assert.equal(r.question, "顾问工作怎么样");
+    const r2 = L.castLiuyao("六爻 问访问签证", { sums: [7, 7, 7, 7, 7, 7], now: NOW });
+    assert.equal(r2.question, "访问签证");
+  });
+  it("fallbackArticleList 从全量文章汇总分类（筛选不隐藏其他分类）", () => {
+    const src = readFileSync(path.resolve(import.meta.dirname, "./fallback-articles.ts"), "utf8");
+    assert.match(src, /fallbackArticles\.reduce\(\(counts, article\)/);
   });
 });

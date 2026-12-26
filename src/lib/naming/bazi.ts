@@ -52,10 +52,16 @@ export const HOURS: { id: string; name: string; range: string }[] = [
   { id: "23", name: "晚子", range: "23–24" },
 ];
 
+export function bjDate(now = Date.now()): { year: number; month: number; day: number } {
+  const d = new Date(now + 8 * 3600e3);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
+}
+
 export function validDate(y: number, m: number, d: number): boolean {
-  if (!y || !m || !d) return false;
-  const dt = new Date(y, m - 1, d);
-  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+  if (!Number.isInteger(y) || !Number.isInteger(m) || !Number.isInteger(d)) return false;
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 
 function emptyCounts(): Record<El, number> {
@@ -327,15 +333,19 @@ export function buildChart(input: {
     ? `四柱所缺：${lack.join("、")}。取名先补所缺。喜用是${yong.join("、")}，只作参照，不和所缺混成一件事。${tiao}`
     : `四柱没有明显所缺。喜用是${yong.join("、")}，取名轻补即可。${tiao}`;
 
-  const flowYear = input.flowYear ?? new Date().getFullYear();
+  const bj = bjDate();
+  const flowYear = input.flowYear ?? bj.year;
   let daYun: LuckStep[] = [];
   let liuNian: LuckYear[] = [];
-  const currentMonth = new Date().getFullYear() === flowYear ? new Date().getMonth() + 1 : 0;
+  const currentMonthGanZhi =
+    bj.year === flowYear
+      ? Solar.fromYmd(bj.year, bj.month, bj.day).getLunar().getMonthInGanZhi()
+      : "";
   const liuYue: FlowMonth[] = Array.from({ length: 12 }, (_, index) => {
     const month = index + 1;
     const lunar = Solar.fromYmd(flowYear, month, 15).getLunar();
     const ganZhi = lunar.getMonthInGanZhi();
-    return { month, ganZhi, el: STEM_EL[ganZhi.slice(0, 1)] ?? "土", current: month === currentMonth };
+    return { month, ganZhi, el: STEM_EL[ganZhi.slice(0, 1)] ?? "土", current: ganZhi === currentMonthGanZhi };
   });
   let startText = input.gender ? "" : "未选性别，大运顺逆暂不确定。";
   let currentYun: LuckStep | null = null;

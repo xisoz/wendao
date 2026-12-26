@@ -1,7 +1,7 @@
 import type { ErrorComponentProps } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 
-const FALLBACK_MESSAGE = "An unexpected error occurred. Try reloading the page.";
+const FALLBACK_MESSAGE = "发生意外错误，请尝试刷新页面。";
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -13,17 +13,24 @@ export function AppErrorComponent({ error }: ErrorComponentProps) {
   return (
     <main
       className={
-        "flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center " +
-        "bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-50"
+        "flex min-h-screen flex-col items-center justify-center gap-4 px-6 text-center " +
+        "bg-paper text-ink"
       }
     >
-      <span className="text-red-500" aria-hidden="true">
+      <span className="text-cinnabar" aria-hidden="true">
         <TriangleAlert className="size-10" strokeWidth={2} />
       </span>
-      <h1 className="text-lg font-semibold">Something went wrong</h1>
-      <p className="max-w-md text-sm break-words text-zinc-500 dark:text-zinc-400">
+      <h1 className="font-serif text-xl">页面出错了</h1>
+      <p className="max-w-md text-sm break-words text-ink-soft">
         {errorMessage(error)}
       </p>
+      <button
+        type="button"
+        className="wd-btn wd-btn-ghost"
+        onClick={() => window.location.reload()}
+      >
+        刷新页面
+      </button>
     </main>
   );
 }
